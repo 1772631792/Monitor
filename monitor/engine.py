@@ -9,14 +9,12 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from pathlib import Path
 
 from PySide6.QtCore import QElapsedTimer, QObject, Qt, QTimer, Signal
 
 from .analysis import Analyzer
 from .model import Frame
 from .protocol import decode_frame, make_framer
-from .recorder import TraceRecorder
 
 BATCH_INTERVAL_MS = 16
 IDLE_INTERVAL_MS = 20
@@ -41,7 +39,6 @@ class MonitorEngine(QObject):
         self._seq = 0
         self._pending: list[Frame] = []
         self._updates: dict[int, Frame] = {}
-        self._recorder: TraceRecorder | None = None
         self._bytes_per_sec = 0.0
         self._last_data_ts = 0.0
         self._last_ingest = 0.0
@@ -137,7 +134,10 @@ class MonitorEngine(QObject):
         if not self._source.send(data):
             self.error.emit("发送失败：数据源未就绪")
             return False
-        ts = time.time()
+        self._consume_sent(time.time(), data)
+        return True
+
+    def _consume_sent(self, ts: float, data: bytes) -> None:
         kind = self.framer.kind
         if kind == "auto":
             kind = "rtu"
@@ -164,10 +164,8 @@ class MonitorEngine(QObject):
         updates = self.analyzer.process(frame, kind)
         frame.rebuild_dynamic()
         self._pending.append(frame)
-        self._record(frame)
         self._remember_updates(updates)
         self._flush_batch()
-        return True
 
     # ---------------------------------------------------------- 处理
     def _consume(self, raws: list[bytes], arrival_ts: float) -> None:
@@ -218,7 +216,6 @@ class MonitorEngine(QObject):
                 updates = []
             frame.rebuild_dynamic()
             self._pending.append(frame)
-            self._record(frame)
             self._remember_updates(updates)
 
     def _frame_times(self, raws: list[bytes], arrival_ts: float) -> list[float]:
@@ -301,27 +298,6 @@ class MonitorEngine(QObject):
             return
         self._error_times.append(now)
         self.error.emit(text)
-
-    # ---------------------------------------------------------- 录制
-    def _record(self, frame: Frame) -> None:
-        if self._recorder is None:
-            return
-        if not self._recorder.add(frame):
-            self.stop_recording()
-            self.error.emit("录制写入失败，已停止录制")
-
-    def start_recording(self, path: str | Path, meta: dict) -> None:
-        self.stop_recording()
-        self._recorder = TraceRecorder(path, meta)
-
-    def stop_recording(self) -> None:
-        if self._recorder is not None:
-            self._recorder.close()
-            self._recorder = None
-
-    @property
-    def recording(self) -> bool:
-        return self._recorder is not None
 
     # ---------------------------------------------------------- 清空
     def reset(self) -> None:

@@ -14,7 +14,6 @@ _SHAPES = {
     "plug": "<path d='M6 2v4M10 2v4M4 6h8v2a4 4 0 01-8 0V6zM8 12v2' fill='none' stroke='{color}' stroke-width='1.3' stroke-linejoin='round'/>",
     "pause": "<rect x='4' y='3' width='2.6' height='10' rx='1' fill='{color}'/><rect x='9.4' y='3' width='2.6' height='10' rx='1' fill='{color}'/>",
     "play": "<path d='M4 2.5l9 5.5-9 5.5z' fill='{color}'/>",
-    "record": "<circle cx='8' cy='8' r='5.4' fill='none' stroke='{color}' stroke-width='2.2'/><circle cx='8' cy='8' r='2' fill='{color}'/>",
     "trash": "<path d='M3 4h10M6 4V2.5h4V4M4.5 4l.6 10h5.8l.6-10' fill='none' stroke='{color}' stroke-width='1.2' stroke-linejoin='round'/>",
     "folder": "<path d='M1.8 4.2h4l1.4 1.6h7v7.7H1.8z' fill='none' stroke='{color}' stroke-width='1.2' stroke-linejoin='round'/>",
     "download": "<path d='M8 2v8M4.8 7.2L8 10.4l3.2-3.2M2.5 13.5h11' fill='none' stroke='{color}' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/>",
@@ -60,7 +59,7 @@ def icon(name: str, size: int = 16, color: str = "#7C8CA0") -> QIcon:
 
 
 # 应用图标：奶油色猫耳显示器 + 薄荷色波形，扁平描边、无渐变。
-# 大尺寸保留腮红与录制点；≤24px 换用加粗简化稿，避免细节糊成灰点。
+# 大尺寸保留腮红与装饰点；≤24px 换用加粗简化稿，避免细节糊成灰点。
 _APP_ICON_FULL = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>
   <path d='M9 26 L14 6 L33 16 Z' fill='#FFF3DF' stroke='#22303F' stroke-width='3.4' stroke-linejoin='round'/>
   <path d='M31 16 L50 6 L55 26 Z' fill='#FFF3DF' stroke='#22303F' stroke-width='3.4' stroke-linejoin='round'/>

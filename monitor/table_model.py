@@ -33,6 +33,9 @@ class FrameTableModel(QAbstractTableModel):
         self.frames: list[Frame] = []
         self._rows: dict[int, int] = {}
         self.show_hex = False
+        self.font_size = 14
+        self.marked_count = 0
+        self.trim_enabled = True
 
     # ---------------------------------------------------------- Qt 接口
     def rowCount(self, parent=QModelIndex()) -> int:  # noqa: N802
@@ -74,6 +77,8 @@ class FrameTableModel(QAbstractTableModel):
                 return int(Qt.AlignRight | Qt.AlignVCenter)
             return int(Qt.AlignLeft | Qt.AlignVCenter)
         if role == Qt.ForegroundRole:
+            if column == 0 and frame.marked:
+                return QColor("#A97016" if not Theme.dark else "#E8A94E")
             if column == 8:
                 return QColor(Theme.status_color(frame.status))
             if column == 3:
@@ -84,8 +89,10 @@ class FrameTableModel(QAbstractTableModel):
                 return QColor(Theme.status_color("OK"))
             return None
         if role == Qt.FontRole:
-            return Theme.mono(13) if column in _MONO_COLUMNS else Theme.font(13)
+            return Theme.mono(self.font_size) if column in _MONO_COLUMNS else Theme.font(self.font_size)
         if role == Qt.BackgroundRole:
+            if frame.marked:
+                return QColor("#FFF5D9" if not Theme.dark else "#3A3020")
             if frame.status in ERROR_STATUSES or frame.status == "EXC":
                 if Theme.dark:
                     return QColor("#2A1A1D" if frame.status != "EXC" else "#2B2416")
@@ -98,6 +105,11 @@ class FrameTableModel(QAbstractTableModel):
         return None
 
     # ---------------------------------------------------------- 数据维护
+    def set_font_size(self, size: int) -> None:
+        self.font_size = max(12, min(18, int(size)))
+        if self.frames:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self.frames) - 1, len(_COLUMNS) - 1), [Qt.FontRole])
+
     def append_many(self, frames: list[Frame]) -> None:
         if not frames:
             return
@@ -107,7 +119,18 @@ class FrameTableModel(QAbstractTableModel):
         for frame in frames:
             self._rows[frame.index] = len(self.frames)
             self.frames.append(frame)
+            self.marked_count += int(frame.marked)
         self.endInsertRows()
+
+    def set_mark(self, frame: Frame, marked: bool, note: str = "") -> None:
+        row = self._rows.get(frame.index)
+        if row is None:
+            return
+        if frame.marked != marked:
+            self.marked_count += 1 if marked else -1
+        frame.marked = marked
+        frame.mark_note = note if marked else ""
+        self.dataChanged.emit(self.index(row, 0), self.index(row, len(_COLUMNS) - 1))
 
     def update_frame(self, frame: Frame) -> None:
         self.update_many([frame])
@@ -124,7 +147,7 @@ class FrameTableModel(QAbstractTableModel):
         if not rows:
             return
         start = previous = rows[0]
-        left, right = 3, len(_COLUMNS) - 1
+        left, right = 0, len(_COLUMNS) - 1
         for row in rows[1:]:
             if row == previous + 1:
                 previous = row
@@ -137,6 +160,8 @@ class FrameTableModel(QAbstractTableModel):
         self.beginResetModel()
         self.frames.clear()
         self._rows.clear()
+        self.marked_count = 0
+        self.trim_enabled = True
         self.endResetModel()
 
     def frame_at(self, row: int) -> Frame | None:
@@ -145,6 +170,8 @@ class FrameTableModel(QAbstractTableModel):
         return None
 
     def _trim_before_insert(self, incoming: int) -> None:
+        if not self.trim_enabled:
+            return
         overflow = len(self.frames) + incoming - MAX_ROWS
         if overflow <= 0:
             return
@@ -152,6 +179,7 @@ class FrameTableModel(QAbstractTableModel):
         if remove <= 0:
             return
         self.beginRemoveRows(QModelIndex(), 0, remove - 1)
+        self.marked_count -= sum(frame.marked for frame in self.frames[:remove])
         del self.frames[:remove]
         self._rows = {frame.index: row for row, frame in enumerate(self.frames)}
         self.endRemoveRows()
@@ -159,7 +187,7 @@ class FrameTableModel(QAbstractTableModel):
     # ---------------------------------------------------------- 显示文本
     def _display(self, frame: Frame, column: int) -> str:
         if column == 0:
-            return str(frame.index)
+            return f"★ {frame.index}" if frame.marked else str(frame.index)
         if column == 1:
             return frame.time_text
         if column == 2:
@@ -187,6 +215,8 @@ class FrameTableModel(QAbstractTableModel):
         ]
         if frame.note:
             parts.append(frame.note)
+        if frame.marked:
+            parts.append(f"人工标记：{frame.mark_note or '问题帧'}")
         parts.append(f"HEX: {frame.short_hex}")
         return "\n".join(parts)
 
@@ -196,6 +226,7 @@ class FrameFilterProxy(QSortFilterProxyModel):
         super().__init__(parent)
         self._text = ""
         self._only_errors = False
+        self._only_marked = False
         self.setDynamicSortFilter(True)
 
     def set_text(self, text: str) -> None:
@@ -211,6 +242,16 @@ class FrameFilterProxy(QSortFilterProxyModel):
         self._only_errors = enabled
         self.invalidateFilter()
 
+    def set_only_marked(self, enabled: bool) -> None:
+        if enabled == self._only_marked:
+            return
+        self._only_marked = enabled
+        self.invalidateFilter()
+
+    def refresh_mark(self) -> None:
+        if self._only_marked or self._text:
+            self.invalidateFilter()
+
     def filterAcceptsRow(self, source_row: int, source_parent: QModelIndex) -> bool:  # noqa: N802
         model = self.sourceModel()
         if not isinstance(model, FrameTableModel):
@@ -219,6 +260,8 @@ class FrameFilterProxy(QSortFilterProxyModel):
         if frame is None:
             return False
         if self._only_errors and not frame.is_error:
+            return False
+        if self._only_marked and not frame.marked:
             return False
         if not self._text:
             return True
@@ -230,4 +273,4 @@ class FrameFilterProxy(QSortFilterProxyModel):
         if not dynamic:
             frame.rebuild_dynamic()
             dynamic = frame.search_dynamic
-        return self._text in static or self._text in dynamic
+        return self._text in static or self._text in dynamic or self._text in frame.mark_note.lower()

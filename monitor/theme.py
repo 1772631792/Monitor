@@ -152,9 +152,6 @@ QPushButton#connect[running="true"] {
     background: #fff7f7; border-color: #f0c9ce; color: #cf4456;
 }
 QPushButton#connect[running="true"]:hover { background: #ffeded; border-color: #e6a4ad; }
-QPushButton#record:checked {
-    background: #fff1f3; border-color: #f0c9ce; color: #cf4456; font-weight: 700;
-}
 QPushButton#pause:checked {
     background: #fff7e8; border-color: #f2dfbc; color: #a97016; font-weight: 700;
 }

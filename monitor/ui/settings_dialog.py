@@ -28,7 +28,7 @@ _SPACE_TEXT = "Space"  # QKeySequence PortableText 里的空格键写法
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, serial: dict, hex_font_size: int, shortcuts: dict, parent=None):
+    def __init__(self, serial: dict, hex_font_size: int, table_font_size: int, shortcuts: dict, parent=None):
         super().__init__(parent)
         self.setWindowTitle("设置")
         self.setMinimumWidth(560)
@@ -44,7 +44,7 @@ class SettingsDialog(QDialog):
 
         tabs = QTabWidget()
         tabs.addTab(self._build_serial(serial), "串口")
-        tabs.addTab(self._build_display(hex_font_size), "界面")
+        tabs.addTab(self._build_display(hex_font_size, table_font_size), "界面")
         tabs.addTab(self._build_shortcuts(shortcuts), "快捷键")
         root.addWidget(tabs, 1)
 
@@ -112,7 +112,7 @@ class SettingsDialog(QDialog):
         return page
 
     # ---------------------------------------------------------- 界面
-    def _build_display(self, hex_font_size: int) -> QWidget:
+    def _build_display(self, hex_font_size: int, table_font_size: int) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(18, 18, 18, 18)
@@ -126,6 +126,12 @@ class SettingsDialog(QDialog):
         _select(self.hex_size, max(12, min(22, int(hex_font_size))))
         self.hex_size.setFixedWidth(110)
         form.addRow(field_label("原始 HEX 字号"), self.hex_size)
+        self.table_size = QComboBox()
+        for size in range(12, 19):
+            self.table_size.addItem(f"{size} px", size)
+        _select(self.table_size, max(12, min(18, int(table_font_size))))
+        self.table_size.setFixedWidth(110)
+        form.addRow(field_label("报文表字号"), self.table_size)
         layout.addLayout(form)
 
         self.hex_preview = QPlainTextEdit(_HEX_PREVIEW)
@@ -137,7 +143,7 @@ class SettingsDialog(QDialog):
             lambda _index: self._sync_preview(self.hex_size.currentData())
         )
         layout.addWidget(self.hex_preview)
-        layout.addWidget(hint_label("只影响帧详情里的十六进制转储，不改变报文表字号。"))
+        layout.addWidget(hint_label("报文表字号同时调整行高，适合现场长时间查看。"))
         layout.addStretch(1)
         self._sync_preview(self.hex_size.currentData())
         return page
@@ -176,6 +182,7 @@ class SettingsDialog(QDialog):
         _select(self.stopbits, 1.0)
         _select(self.flow, "None")
         _select(self.hex_size, 14)
+        _select(self.table_size, 14)
         for key, edit in self.shortcut_edits.items():
             edit.setKeySequence(QKeySequence(DEFAULT_SHORTCUTS.get(key, "")))
 
@@ -213,6 +220,7 @@ class SettingsDialog(QDialog):
                 "flow": str(self.flow.currentData()),
             },
             "hex_font_size": int(self.hex_size.currentData()),
+            "table_font_size": int(self.table_size.currentData()),
             "shortcuts": {
                 key: _portable(edit.keySequence())
                 for key, edit in self.shortcut_edits.items()

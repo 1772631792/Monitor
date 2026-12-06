@@ -110,6 +110,8 @@ class Frame:
     ambiguous: bool = False
     fields: list[tuple[str, str]] = field(default_factory=list)
     note: str = ""
+    marked: bool = False
+    mark_note: str = ""
     time_cache: str = ""
     search_cache: str = ""
     search_dynamic: str = ""

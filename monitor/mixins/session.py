@@ -1,4 +1,4 @@
-"""会话操作：录制、回放、导出、清空与设置持久化。"""
+"""会话操作：CSV 导入导出与设置持久化。"""
 
 from __future__ import annotations
 
@@ -8,91 +8,50 @@ from pathlib import Path
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from ..recorder import export_csv, load_trace
+from ..csv_io import export_csv, load_csv
 from ..shortcuts import DEFAULT_SHORTCUTS
 
 
 class SessionMixin:
     def _init_session(self) -> None:
-        self._record_path: str | None = None
-        self._recording = False
-        self._replay_path: str | None = None
-        self._replay_meta: dict = {}
-        self._replay_records: list = []
         self.settings = QSettings("Monitor", "PacketMonitor")
 
-        self.record_btn.toggled.connect(self._on_record_toggled)
-        self.replay_btn.clicked.connect(lambda: self._choose_replay(True))
+        self.frame_panel.import_requested.connect(self._import_csv)
+        self.engine.error.connect(self._on_engine_error)
 
-    # ---------------------------------------------------------- 录制
-    def _on_record_toggled(self, checked: bool) -> None:
-        if checked:
-            if self._source is None:
-                self.record_btn.setChecked(False)
-                self.set_status("先开始监视，再录制轨迹", error=True)
-                return
-            default = f"trace_{time.strftime('%Y%m%d_%H%M%S')}.jsonl"
-            path, _filter = QFileDialog.getSaveFileName(
-                self, "保存轨迹", str(Path.cwd() / default), "Monitor 轨迹 (*.jsonl);;所有文件 (*)"
-            )
-            if not path:
-                self.record_btn.setChecked(False)
-                return
-            meta = {
-                "app": "Monitor",
-                "protocol": self.protocol_combo.currentData(),
-                "source": self._source_label(),
-            }
-            try:
-                self.engine.start_recording(path, meta)
-            except OSError as exc:
-                self.record_btn.setChecked(False)
-                self.set_status(f"无法写入轨迹：{exc}", error=True)
-                return
-            self._record_path = path
-            self._recording = True
-            self.record_btn.setText("停止录制")
-            self.set_status(f"正在录制 · {Path(path).name}")
-        else:
-            if self._recording:
-                self.engine.stop_recording()
-                self._recording = False
-                self.record_btn.setText("录制")
-                self.set_status("录制已停止")
+    def _on_engine_error(self, message: str) -> None:
+        self.set_status(message, error=True)
 
-    # ---------------------------------------------------------- 回放
-    def _choose_replay(self, autostart: bool = True) -> None:
+    # ---------------------------------------------------------- 导出
+    def _import_csv(self) -> None:
+        if self._source is not None or self._reconnect_timer.isActive():
+            self.set_status("请先停止监视，再导入 CSV", error=True)
+            return
         path, _filter = QFileDialog.getOpenFileName(
-            self, "打开轨迹", str(Path.cwd()), "Monitor 轨迹 (*.jsonl);;所有文件 (*)"
+            self, "导入帧 CSV", str(Path.cwd()), "CSV (*.csv);;所有文件 (*)"
         )
         if not path:
             return
-        meta, records = load_trace(path)
-        if not records:
-            QMessageBox.information(self, "回放", "这个文件里没有可回放的帧。")
+        try:
+            frames = load_csv(path)
+        except (OSError, UnicodeError, ValueError) as exc:
+            QMessageBox.warning(self, "导入失败", str(exc))
             return
-        self._replay_path = path
-        self._replay_meta = meta
-        self._replay_records = records
-        name = Path(path).name
-        if len(name) > 18:
-            name = name[:16] + "…"
-        self.replay_label.setText(f"{name} · {len(records)} 帧")
-        self.replay_label.setToolTip(path)
-        protocol = meta.get("protocol") if isinstance(meta, dict) else None
-        if protocol:
-            index = self.protocol_combo.findData(protocol)
-            if index >= 0:
-                self.protocol_combo.setCurrentIndex(index)
-        if autostart:
-            index = self.source_combo.findData("replay")
-            if index >= 0:
-                self.source_combo.setCurrentIndex(index)
-            if self._source is not None:
-                self._stop_source()
-            self._start_source()
+        if not frames:
+            self.set_status("CSV 里没有可导入的帧", error=True)
+            return
+        self.engine.reset()
+        self.frame_panel.load_frames(frames)
+        index = self.source_combo.findData("csv")
+        if index >= 0:
+            self.source_combo.setCurrentIndex(index)
+        self.csv_label.setText(Path(path).name)
+        self.csv_label.setToolTip(path)
+        self.status_pill.set_online(False, "CSV 离线")
+        self.set_status(
+            f"已导入 {len(frames)} 帧 · 人工标记 {self.frame_panel.model.marked_count} · {Path(path).name}"
+        )
 
-    # ---------------------------------------------------------- 导出
     def _export_csv(self) -> None:
         frames = self.frame_panel.model.frames
         if not frames:
@@ -116,9 +75,17 @@ class SessionMixin:
         settings = self.settings
         self._restoring_settings = True
         try:
-            source = settings.value("source", 0, type=int)
+            source_key = settings.value("source_key", "", type=str)
+            if source_key:
+                source = self.source_combo.findData(source_key)
+            else:
+                old_index = settings.value("source", 0, type=int)
+                source = self.source_combo.findData("csv") if old_index == 4 else old_index
+                if old_index == 3:
+                    source = 0  # 旧版第 4 项是已移除的轨迹重放
             self.source_combo.setCurrentIndex(max(0, min(source, self.source_combo.count() - 1)))
             port = settings.value("port", "", type=str)
+            self._preferred_port = port
             if port:
                 index = self.port_combo.findText(port)
                 if index >= 0:
@@ -127,6 +94,8 @@ class SessionMixin:
             index = self.baud_combo.findText(str(baud))
             if index >= 0:
                 self.baud_combo.setCurrentIndex(index)
+            else:
+                self.baud_combo.setCurrentText(str(baud))
             protocol = settings.value("protocol", "auto", type=str)
             index = self.protocol_combo.findData(protocol)
             if index >= 0:
@@ -135,6 +104,8 @@ class SessionMixin:
                 settings.value("hex_mode", False, type=bool)
             )
             self._load_transport_prefs(settings)
+            self._table_font_size = max(12, min(18, settings.value("table_font_size", 14, type=int)))
+            self.frame_panel.set_table_font_size(self._table_font_size)
 
             for key, splitter in (
                 ("body_sizes", self.body_splitter),
@@ -178,7 +149,8 @@ class SessionMixin:
 
     def _save_settings(self) -> None:
         self.settings.setValue("source", self.source_combo.currentIndex())
-        self.settings.setValue("port", self.port_combo.currentText())
+        self.settings.setValue("source_key", self.source_combo.currentData())
+        self.settings.setValue("port", self.port_combo.currentText() or self._preferred_port)
         try:
             self.settings.setValue("baud", int(self.baud_combo.currentText()))
         except ValueError:
@@ -191,6 +163,7 @@ class SessionMixin:
         self.settings.setValue("serial_stopbits", f"{self._serial_stopbits:g}")
         self.settings.setValue("serial_flow", self._serial_flow)
         self.settings.setValue("hex_font_size", self._hex_font_size)
+        self.settings.setValue("table_font_size", self._table_font_size)
         for key, sequence in self._shortcut_keys.items():
             self.settings.setValue(f"shortcut_{key}", sequence)
         self.settings.setValue("geometry", self.saveGeometry())

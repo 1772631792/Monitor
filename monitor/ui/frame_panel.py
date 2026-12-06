@@ -9,8 +9,10 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QTableView,
     QVBoxLayout,
@@ -26,6 +28,7 @@ class FramePanel(QFrame):
     pause_toggled = Signal(bool)
     clear_requested = Signal()
     export_requested = Signal()
+    import_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -39,6 +42,7 @@ class FramePanel(QFrame):
         root.setContentsMargins(14, 12, 14, 12)
         root.setSpacing(8)
         root.addLayout(self._build_header())
+        root.addLayout(self._build_marks())
         root.addWidget(self._build_table(), 1)
 
         self._filter_timer = QTimer(self)
@@ -100,12 +104,38 @@ class FramePanel(QFrame):
         self.clear_btn.clicked.connect(self.clear_requested.emit)
         row.addWidget(self.clear_btn)
 
-        self.export_btn = QPushButton("导出")
+        self.import_btn = QPushButton("导入 CSV")
+        self.import_btn.setObjectName("quiet")
+        self.import_btn.setIcon(icon("folder", 14))
+        self.import_btn.setToolTip("导入此前导出的帧 CSV，继续查看和编辑标记")
+        self.import_btn.clicked.connect(self.import_requested.emit)
+        row.addWidget(self.import_btn)
+
+        self.export_btn = QPushButton("导出 CSV")
         self.export_btn.setObjectName("quiet")
         self.export_btn.setIcon(icon("download", 14))
-        self.export_btn.setToolTip("导出 CSV（Ctrl+E）")
+        self.export_btn.setToolTip("导出帧、人工标记和备注（Ctrl+E）")
         self.export_btn.clicked.connect(self.export_requested.emit)
         row.addWidget(self.export_btn)
+        return row
+
+    def _build_marks(self) -> QHBoxLayout:
+        row = hbox((0, 0, 0, 0), 8)
+        self.mark_count = hint_label("人工标记 0")
+        row.addWidget(self.mark_count)
+        self.only_marked = QCheckBox("仅标记")
+        self.only_marked.setToolTip("只看右键标记的问题帧")
+        self.only_marked.toggled.connect(self._on_only_marked)
+        row.addWidget(self.only_marked)
+        self.prev_mark_btn = QPushButton("上一个")
+        self.prev_mark_btn.setObjectName("quiet")
+        self.prev_mark_btn.clicked.connect(lambda: self.jump_mark(-1))
+        row.addWidget(self.prev_mark_btn)
+        self.next_mark_btn = QPushButton("下一个")
+        self.next_mark_btn.setObjectName("quiet")
+        self.next_mark_btn.clicked.connect(lambda: self.jump_mark(1))
+        row.addWidget(self.next_mark_btn)
+        row.addStretch(1)
         return row
 
     def _build_table(self) -> QTableView:
@@ -122,7 +152,7 @@ class FramePanel(QFrame):
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(25)
+        self.table.verticalHeader().setDefaultSectionSize(28)
         self.table.horizontalHeader().setFixedHeight(30)
         self.table.horizontalHeader().setStretchLastSection(False)
         self.table.horizontalHeader().setHighlightSections(False)
@@ -136,6 +166,8 @@ class FramePanel(QFrame):
                 self.table.setColumnWidth(index, width)
 
         self.table.selectionModel().currentRowChanged.connect(self._on_current_row)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._show_context_menu)
 
         self.empty = QLabel("还没有报文 · 点“开始监视”，或把数据源切到“模拟模式”", self.table.viewport())
         self.empty.setObjectName("hint")
@@ -147,6 +179,10 @@ class FramePanel(QFrame):
         return self.table
 
     # ---------------------------------------------------------- 对外
+    def set_table_font_size(self, size: int) -> None:
+        self.model.set_font_size(size)
+        self.table.verticalHeader().setDefaultSectionSize(max(26, int(size) + 14))
+
     def append_frames(self, frames) -> None:
         if not frames:
             return
@@ -179,8 +215,71 @@ class FramePanel(QFrame):
 
     def clear(self) -> None:
         self.model.clear()
+        self.only_marked.setChecked(False)
         self._sync_state()
         self.selection_changed.emit(None)
+
+    def load_frames(self, frames) -> None:
+        self.search.clear()
+        self.only_errors.setChecked(False)
+        self.only_marked.setChecked(False)
+        self._apply_filter()
+        self.model.clear()
+        self.model.trim_enabled = False
+        self.append_frames(frames)
+        if self.model.marked_count:
+            self.jump_mark(1, from_start=True)
+
+    def jump_mark(self, direction: int, from_start: bool = False) -> None:
+        marked = [frame.index for frame in self.model.frames if frame.marked]
+        if not marked:
+            return
+        current = self.current_frame()
+        current_index = 0 if from_start else (current.index if current else 0)
+        target = next((index for index in marked if index > current_index), marked[0]) if direction > 0 else next(
+            (index for index in reversed(marked) if index < current_index), marked[-1]
+        )
+        self.search.clear()
+        self.only_errors.setChecked(False)
+        self.only_marked.setChecked(True)
+        self._apply_filter()
+        source_row = self.model._rows.get(target)
+        if source_row is None:
+            return
+        proxy_index = self.proxy.mapFromSource(self.model.index(source_row, 0))
+        if proxy_index.isValid():
+            self.auto_scroll.setChecked(False)
+            self.table.setCurrentIndex(proxy_index)
+            self.table.scrollTo(proxy_index, QAbstractItemView.ScrollHint.PositionAtCenter)
+
+    def _show_context_menu(self, position) -> None:
+        index = self.table.indexAt(position)
+        if not index.isValid():
+            return
+        self.table.setCurrentIndex(index)
+        frame = self.current_frame()
+        if frame is None:
+            return
+        menu = QMenu(self)
+        if not frame.marked:
+            menu.addAction("★ 标记为问题帧", lambda: self._set_mark(frame, True, ""))
+        else:
+            menu.addAction("编辑标记备注…", lambda: self._edit_mark_note(frame))
+            menu.addAction("取消标记", lambda: self._set_mark(frame, False, ""))
+        menu.exec(self.table.viewport().mapToGlobal(position))
+
+    def _edit_mark_note(self, frame) -> None:
+        note, accepted = QInputDialog.getMultiLineText(
+            self, "标记备注", f"第 {frame.index} 帧的问题说明", frame.mark_note
+        )
+        if accepted:
+            self._set_mark(frame, True, note.strip())
+
+    def _set_mark(self, frame, marked: bool, note: str) -> None:
+        self.model.set_mark(frame, marked, note)
+        self.proxy.refresh_mark()
+        self._sync_state()
+        self.selection_changed.emit(self.current_frame())
 
     def current_frame(self):
         index = self.table.currentIndex()
@@ -205,6 +304,11 @@ class FramePanel(QFrame):
 
     def _on_only_errors(self, enabled: bool) -> None:
         self.proxy.set_only_errors(enabled)
+        self._sync_state()
+
+    def _on_only_marked(self, enabled: bool) -> None:
+        self.proxy.set_only_marked(enabled)
+        self._sync_state()
 
     def _on_hex_mode(self, enabled: bool) -> None:
         self.model.set_show_hex(enabled)
@@ -217,6 +321,9 @@ class FramePanel(QFrame):
         total = self.model.rowCount()
         visible = self.proxy.rowCount()
         self.count_label.setText(f"{total} 帧")
+        self.mark_count.setText(f"人工标记 {self.model.marked_count}")
+        self.prev_mark_btn.setEnabled(self.model.marked_count > 0)
+        self.next_mark_btn.setEnabled(self.model.marked_count > 0)
         self.count_label.setToolTip(
             f"当前显示 {visible} / {total} 帧" if visible != total else "已接收帧数"
         )
@@ -227,7 +334,7 @@ class FramePanel(QFrame):
         self.empty.setVisible(not has_rows)
         if not has_rows:
             if self.model.rowCount() > 0:
-                self.empty.setText("没有匹配的帧 · 换个搜索词或取消“只看异常”")
+                self.empty.setText("没有匹配的帧 · 检查搜索词和筛选条件")
             else:
                 self.empty.setText("还没有报文 · 点“开始监视”，或把数据源切到“模拟模式”")
             self._place_empty()
@@ -248,11 +355,14 @@ class FramePanel(QFrame):
             self.clear_btn.setFixedWidth(34)
             self.export_btn.setText("")
             self.export_btn.setFixedWidth(34)
+            self.import_btn.setText("")
+            self.import_btn.setFixedWidth(34)
         else:
             self.pause_btn.setText("继续" if self.pause_btn.isChecked() else "暂停")
             self.clear_btn.setText("清空")
-            self.export_btn.setText("导出")
-            for button in (self.pause_btn, self.clear_btn, self.export_btn):
+            self.import_btn.setText("导入 CSV")
+            self.export_btn.setText("导出 CSV")
+            for button in (self.pause_btn, self.clear_btn, self.import_btn, self.export_btn):
                 button.setMinimumWidth(0)
                 button.setMaximumWidth(16777215)
 

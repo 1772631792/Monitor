@@ -132,6 +132,8 @@ class DetailPanel(QFrame):
         self.meta2.setText("   ·   ".join(parts))
 
         rows = list(frame.fields)
+        if frame.marked:
+            rows.insert(0, ("人工标记", frame.mark_note or "问题帧"))
         if frame.note:
             rows.append(("备注", frame.note))
         self.fields.setRowCount(len(rows))

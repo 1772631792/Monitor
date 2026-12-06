@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSettings, QTimer, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QIntValidator, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -65,7 +65,7 @@ SOURCE_TIPS = {
     "serial": "串口",
     "tcp": "TCP 客户端",
     "sim": "模拟模式",
-    "replay": "回放录制轨迹",
+    "csv": "导入 CSV 后离线查看和编辑标记",
 }
 
 SPACE = QKeySequence(Qt.Key.Key_Space)
@@ -105,6 +105,7 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         self._serial_stopbits = 1.0
         self._serial_flow = "None"
         self._hex_font_size = 14
+        self._table_font_size = 14
 
         # 先套用样式再建控件：避免 Fusion 首次布局下拉框时的长时间初始化。
         self.settings = QSettings("Monitor", "PacketMonitor")
@@ -152,7 +153,7 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         self.frame_panel = FramePanel()
         self.period_panel = PeriodPanel()
         self.detail_panel = DetailPanel()
-        self.detail_panel.setMinimumWidth(300)
+        self.detail_panel.setMinimumWidth(280)
 
         left = QSplitter(Qt.Orientation.Vertical)
         left.setHandleWidth(10)
@@ -165,9 +166,9 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
 
         body.addWidget(left)
         body.addWidget(self.detail_panel)
-        body.setSizes([930, 420])
-        body.setStretchFactor(0, 5)
-        body.setStretchFactor(1, 2)
+        body.setSizes([1040, 310])
+        body.setStretchFactor(0, 3)
+        body.setStretchFactor(1, 1)
         outer.addWidget(body, 1)
         self.body_splitter = body
         self.left_splitter = left
@@ -210,7 +211,7 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         self.source_combo.addItem("串口", "serial")
         self.source_combo.addItem("TCP", "tcp")
         self.source_combo.addItem("模拟", "sim")
-        self.source_combo.addItem("回放", "replay")
+        self.source_combo.addItem("CSV 离线", "csv")
         for index in range(self.source_combo.count()):
             key = self.source_combo.itemData(index)
             self.source_combo.setItemData(
@@ -241,18 +242,6 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         self.connect_btn.setObjectName("connect")
         self.connect_btn.setMinimumWidth(100)
         row.addWidget(self.connect_btn)
-
-        self.record_btn = QPushButton("录制")
-        self.record_btn.setObjectName("record")
-        self.record_btn.setCheckable(True)
-        self.record_btn.setIcon(icon("record", 14))
-        self.record_btn.setEnabled(False)
-        row.addWidget(self.record_btn)
-
-        self.replay_btn = QPushButton("回放")
-        self.replay_btn.setObjectName("quiet")
-        self.replay_btn.setIcon(icon("folder", 14))
-        row.addWidget(self.replay_btn)
 
         row.addStretch(1)
 
@@ -317,6 +306,8 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         self.auto_refresh_hint = auto_hint
         self.baud_combo = QComboBox()
         self.baud_combo.addItems(BAUDS)
+        self.baud_combo.setEditable(True)
+        self.baud_combo.lineEdit().setValidator(QIntValidator(300, 3000000, self.baud_combo))
         self.baud_combo.setCurrentText("115200")
         self.baud_combo.setFixedWidth(94)
         self.baud_combo.setToolTip("波特率")
@@ -354,28 +345,15 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         sim.addStretch(1)
         self.param_stack.addWidget(sim_page)
 
-        replay_page = QWidget()
-        replay_page.setObjectName("paramPage")
-        replay = QHBoxLayout(replay_page)
-        replay.setContentsMargins(0, 0, 0, 0)
-        replay.setSpacing(7)
-        self.replay_label = hint_label("未选择轨迹")
-        self.replay_label.setWordWrap(False)
-        self.replay_label.setMinimumWidth(80)
-        self.replay_label.setMaximumWidth(140)
-        replay.addWidget(self.replay_label)
-        replay.addStretch(1)
-        self.choose_replay_btn = QPushButton("文件")
-        self.choose_replay_btn.setObjectName("quiet")
-        self.choose_replay_btn.setIcon(icon("folder", 14))
-        replay.addWidget(self.choose_replay_btn)
-        self.replay_speed = QComboBox()
-        for speed in (0.5, 1.0, 2.0, 4.0):
-            self.replay_speed.addItem(f"{speed:g}x", speed)
-        self.replay_speed.setCurrentIndex(1)
-        self.replay_speed.setFixedWidth(62)
-        replay.addWidget(self.replay_speed)
-        self.param_stack.addWidget(replay_page)
+        csv_page = QWidget()
+        csv_page.setObjectName("paramPage")
+        csv_row = QHBoxLayout(csv_page)
+        csv_row.setContentsMargins(0, 0, 0, 0)
+        self.csv_label = hint_label("用下方“导入 CSV”打开已导出的帧")
+        self.csv_label.setWordWrap(False)
+        csv_row.addWidget(self.csv_label)
+        csv_row.addStretch(1)
+        self.param_stack.addWidget(csv_page)
 
     def _build_status(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -522,7 +500,6 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
             "pause": self.frame_panel.pause_btn.click,
             "clear": self._clear_frames,
             "export": self._export_csv,
-            "record": self.record_btn.click,
             "search": self._focus_search,
             "hex_view": self._toggle_hex_view,
             "theme": self._toggle_theme,
@@ -544,6 +521,7 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
                 "flow": self._serial_flow,
             },
             hex_font_size=self._hex_font_size,
+            table_font_size=self._table_font_size,
             shortcuts=self._shortcut_keys,
             parent=self,
         )
@@ -562,7 +540,9 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         self._serial_stopbits = serial["stopbits"]
         self._serial_flow = serial["flow"]
         self._hex_font_size = values["hex_font_size"]
+        self._table_font_size = values["table_font_size"]
         self.detail_panel.set_hex_font_size(self._hex_font_size)
+        self.frame_panel.set_table_font_size(self._table_font_size)
         self._apply_shortcuts(values["shortcuts"])
         self._save_settings()
         if changed and self._source is not None and self.source_combo.currentData() == "serial":
@@ -581,5 +561,4 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         self._save_settings()
         if self._source is not None:
             self._stop_source(manual=True)
-        self.engine.stop_recording()
         super().closeEvent(event)

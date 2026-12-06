@@ -1,14 +1,12 @@
-"""数据源生命周期与发送逻辑：串口 / TCP / 模拟 / 回放。"""
+"""数据源生命周期与发送逻辑：串口 / TCP / 模拟。"""
 
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, Qt
 
 from ..protocol import append_crc
-from ..recorder import ReplayTransport, load_trace
 from ..serial_worker import SerialTransport, list_ports_sorted
 from ..sim import SimSource
 from ..transport import TcpClientTransport
@@ -22,6 +20,7 @@ class TransportMixin:
         self._user_stopped = False
         self._reconnect_attempts = 0
         self._reconnect_key = ""
+        self._preferred_port = ""
         self._reconnect_timer = QTimer(self)
         self._reconnect_timer.setSingleShot(True)
         self._reconnect_timer.timeout.connect(self._attempt_reconnect)
@@ -32,8 +31,6 @@ class TransportMixin:
             self.baud_combo,
             self.host_edit,
             self.tcp_port_spin,
-            self.choose_replay_btn,
-            self.replay_speed,
             self.protocol_combo,
         ]
 
@@ -43,7 +40,9 @@ class TransportMixin:
         self.send_btn.clicked.connect(self._send_frame)
         self.send_edit.returnPressed.connect(self._send_frame)
         self.refresh_btn.clicked.connect(self.refresh_ports)
-        self.choose_replay_btn.clicked.connect(lambda: self._choose_replay(True))
+        self.port_combo.activated.connect(
+            lambda _index: setattr(self, "_preferred_port", self.port_combo.currentText())
+        )
 
         self.port_timer = QTimer(self)
         self.port_timer.setInterval(2000)
@@ -67,7 +66,8 @@ class TransportMixin:
         self._update_send_state()
         if not self._running:
             self.connect_btn.setText("开始监视")
-            self.status_pill.set_online(False, "未连接")
+            self.connect_btn.setEnabled(key != "csv")
+            self.status_pill.set_online(False, "CSV 离线" if key == "csv" else "未连接")
             self.set_status(self._source_hint(index))
         if key == "serial" and not self._restoring_settings:
             self.refresh_ports()
@@ -78,7 +78,7 @@ class TransportMixin:
             "serial": "串口列表每 2 秒自动刷新，插好 USB 后直接选端口；只监听不影响总线。",
             "tcp": "连接到 TCP 服务端，断线后自动重连。",
             "sim": "模拟模式：两个从站轮询 + 周期性异常，可直接看频率。",
-            "replay": "打开录制文件，按原始时间间隔回放。",
+            "csv": "已导出的 CSV 用报文表上的“导入 CSV”打开；可继续编辑标记并再次导出。",
         }.get(key, "就绪")
 
     def _set_running(self, running: bool) -> None:
@@ -91,10 +91,10 @@ class TransportMixin:
         self.connect_btn.style().polish(self.connect_btn)
         for widget in self._param_widgets:
             widget.setEnabled(not running)
-        self.record_btn.setEnabled(running)
+        self.connect_btn.setEnabled(self.source_combo.currentData() != "csv")
+        self.frame_panel.import_btn.setEnabled(not running)
         self._update_send_state()
         if not running:
-            self.record_btn.setEnabled(False)
             self.status_pill.set_online(False, "已停止")
 
     def _update_send_state(self) -> None:
@@ -132,7 +132,10 @@ class TransportMixin:
             try:
                 baud = int(self.baud_combo.currentText())
             except ValueError:
-                baud = 115200
+                baud = 0
+            if not 300 <= baud <= 3000000:
+                self.set_status("波特率请输入 300 到 3000000 之间的整数", error=True)
+                return
             source = SerialTransport(
                 port,
                 baud,
@@ -150,25 +153,22 @@ class TransportMixin:
         elif key == "sim":
             source = SimSource()
             self.engine.set_bytes_per_sec(0.0)
-        elif key == "replay":
-            if not self._replay_records:
-                if not self._replay_path:
-                    self._choose_replay(False)
-                if self._replay_path and not self._replay_records:
-                    self._replay_meta, self._replay_records = load_trace(self._replay_path)
-                if not self._replay_records:
-                    self.set_status("请先选择要回放的轨迹文件", error=True)
-                    return
-            source = ReplayTransport(self._replay_records, self.replay_speed.currentData() or 1.0)
-            self.engine.set_bytes_per_sec(0.0)
+        elif key == "csv":
+            self.set_status("CSV 已导入表格；要抓新报文，请切换到串口或 TCP")
+            return
         if source is None:
             return
 
-        self.engine.reset()
+        reconnecting = self._reconnect_attempts > 0 and key in ("serial", "tcp")
+        if reconnecting:
+            self.engine.framer.reset()
+        else:
+            self.engine.reset()
         if self._paused:
             self.frame_panel.set_paused(False)
             self._on_pause(False)
-        self.engine.set_protocol(protocol)
+        if not reconnecting:
+            self.engine.set_protocol(protocol)
 
         source.error_occurred.connect(self._on_source_error)
         source.connected.connect(self._on_connected)
@@ -198,13 +198,6 @@ class TransportMixin:
             except Exception:
                 pass
         self.engine.detach_source()
-        if self._recording:
-            self.engine.stop_recording()
-            self._recording = False
-            self.record_btn.blockSignals(True)
-            self.record_btn.setChecked(False)
-            self.record_btn.setText("录制")
-            self.record_btn.blockSignals(False)
         self._set_running(False)
         self.set_status("已停止监视")
 
@@ -216,7 +209,18 @@ class TransportMixin:
         self._user_stopped = False
         self.status_pill.set_online(True, "已连接")
         self.set_status(f"监视中 · {self._source_label()}")
+        source = self._source
+        bytes_seen = self.engine._total_bytes
+        QTimer.singleShot(5000, lambda: self._warn_if_silent(source, bytes_seen))
         self._update_send_state()
+
+    def _warn_if_silent(self, source, bytes_seen: int) -> None:
+        if source is not self._source or self.engine._total_bytes > bytes_seen:
+            return
+        if self.source_combo.currentData() == "serial":
+            self.set_status("已连接但未收到数据 · 检查接线、串口参数和总线是否有通信", error=True)
+        elif self.source_combo.currentData() == "tcp":
+            self.set_status("已连接但未收到数据 · 检查远端是否正在发送", error=True)
 
     def _on_disconnected(self) -> None:
         if self._source is None or self.sender() is not self._source:
@@ -281,9 +285,6 @@ class TransportMixin:
             return f"TCP {self.host_edit.text().strip() or '127.0.0.1'}:{self.tcp_port_spin.value()}"
         if key == "sim":
             return "模拟模式"
-        if key == "replay":
-            name = Path(self._replay_path).name if self._replay_path else "未选择文件"
-            return f"回放 {name}"
         return ""
 
     def _serial_frame_text(self) -> str:
@@ -308,9 +309,18 @@ class TransportMixin:
         current = self.port_combo.currentText()
         self.port_combo.blockSignals(True)
         self.port_combo.clear()
-        self.port_combo.addItems([port.device for port in ports])
-        if current in [port.device for port in ports]:
+        for port in ports:
+            self.port_combo.addItem(port.device)
+            self.port_combo.setItemData(
+                self.port_combo.count() - 1,
+                f"{port.device} · {port.description or '未知设备'}",
+                Qt.ItemDataRole.ToolTipRole,
+            )
+        available = [port.device for port in ports]
+        if current in available:
             self.port_combo.setCurrentText(current)
+        elif self._preferred_port in available:
+            self.port_combo.setCurrentText(self._preferred_port)
         elif ports:
             self.port_combo.setCurrentIndex(0)
         self.port_combo.blockSignals(False)
@@ -333,7 +343,7 @@ class TransportMixin:
             return
         text = self.send_edit.text()
         compact = re.sub(r"[^0-9a-fA-F]", "", text)
-        if not compact or len(compact) % 2 != 0:
+        if not compact or len(compact) % 2 != 0 or not re.fullmatch(r"[0-9a-fA-F\s,;:-]+", text):
             self.set_status("HEX 输入不完整：请输入偶数个十六进制字符", error=True)
             return
         data = bytes.fromhex(compact)
