@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.jsonl
+preview*.png
+_test_*
+build/
+build_fast/
+dist/
+*.spec
+.venv/
