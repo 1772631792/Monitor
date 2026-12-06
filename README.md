@@ -43,6 +43,15 @@ python main.py
 - 1 s 一次的写寄存器事务
 - 周期性注入异常响应、CRC 错、丢响应
 
+## 现场抓包
+
+1. 插好 USB 转接器，选择串口、波特率和协议。常见波特率可直接选；也可输入自定义数值。串口列表提示里会显示设备描述，方便区分多个转接器。
+2. 点顶部「录制」即可一键开始监视和保存轨迹；若已经在监视，则从当前时刻开始录制。文件自动存到「文档/NekoScope/Captures」，点录制旁的文件夹按钮可直接打开。
+3. 轨迹同时保留原始接收字节和已解析帧。现场协议选错时，回放仍能读取原始字节，切换协议重新分析。串口或 TCP 短暂掉线时，同一份轨迹会继续录制；停止监视会安全结束文件。
+4. 现场先检查是否有流量。连接后 5 秒仍无数据，状态栏会提示检查接线、串口参数或总线通信。
+
+**接线提醒**：普通 USB 转串口适合接设备的独立调试口；要监听正在运行的 RS-485 总线，需要合适的高阻监听接法或专用隔离抓包设备，避免改变原总线电气状态。软件能保存到达电脑的数据，无法补回接线或转接器丢失的字节。
+
 ## 主要功能
 
 - **串口设置置顶**：数据源、端口、刷新、波特率、协议与开始/录制/回放都在窗口最上面；
@@ -101,14 +110,15 @@ python main.py
 
 ## 录制格式
 
-`.jsonl`，每行一个 JSON：
+`.jsonl`，每行一个 JSON。新版轨迹记录原始接收块，回放优先使用原始块；旧版只有帧的轨迹仍可回放：
 
 ```json
 {"type": "meta", "app": "Monitor", "protocol": "auto", "source": "COM3 115200", "created": "..."}
+{"type": "chunk", "t": 0.0, "dir": "RX", "hex": "01030000000ac5cd"}
 {"type": "frame", "t": 0.0, "dir": "RX", "hex": "01030000000ac5cd"}
 ```
 
-`t` 是相对开头的秒数。回放时按 `t` 重新排程，并重新分帧、重新计算周期，
+`t` 是相对首次记录的秒数。回放时按 `t` 重新排程，并重新分帧、重新计算周期，
 所以可以用同一份轨迹验证「频率是否真的稳定」。
 
 ## 目录结构
@@ -118,6 +128,7 @@ Monitor/
 ├── main.py                   # 启动入口
 ├── build.py                  # PyInstaller 单文件打包
 ├── build_fast.py             # PyInstaller 目录版打包（启动快 + 快捷方式 + zip）
+├── release.py                # GitHub Release：API 直传附件（走代理）
 ├── requirements.txt
 └── monitor/
     ├── main_window.py        # 顶部命令条、面板布局、状态栏
@@ -152,6 +163,17 @@ python build_fast.py   # 目录版：dist/Monitor/Monitor.exe（启动更快）
 - `build_fast.py` 生成目录版，并附带 `Create_Desktop_Shortcut.cmd` 与
   `dist/Monitor_v{version}_win64_onedir.zip`，适合日常使用。
 - `monitor/assets` 会一起打包，QSS 里的箭头和勾选图标在冻结模式下也能正常加载。
+
+## 发布
+
+```bash
+python release.py --dry-run   # 检查令牌、产物、代理与仓库连通性
+python release.py             # 创建 / 复用 v{version} Release 并上传附件
+```
+
+- 直连 GitHub API 上传 `dist/Monitor.exe`、目录版 zip 和 `SHA256SUMS.txt`，不依赖 gh CLI。
+- 代理默认读取 `HTTPS_PROXY`，取不到时用 `127.0.0.1:7897`；可用 `--proxy` / `--no-proxy` 覆盖。
+- 令牌优先读 `GH_TOKEN` / `GITHUB_TOKEN`，没有则读取系统已保存的 git 凭据（只读凭据，不做 push）。
 
 ## 当前边界
 
