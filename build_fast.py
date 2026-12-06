@@ -21,13 +21,14 @@ from monitor import __version__ as VERSION
 
 ROOT = Path(__file__).resolve().parent
 APP_NAME = "Monitor"
-APP_TITLE = "Monitor"
+APP_TITLE = "NekoScope"
 ENTRY = ROOT / "main.py"
 ASSETS = ROOT / "monitor" / "assets"
 DIST = ROOT / "dist"
 APP_DIR = DIST / APP_NAME
 WORK = ROOT / "build_fast"
 VERSION_FILE = WORK / "version_info.txt"
+ICON_FILE = WORK / "Monitor.ico"
 SHORTCUT_NAME = "Create_Desktop_Shortcut.cmd"
 RELEASE_ZIP = DIST / f"{APP_NAME}_v{VERSION}_win64_onedir.zip"
 
@@ -61,20 +62,20 @@ if not exist "%MONITOR_DIR%Monitor.exe" (
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
  "$app = Join-Path $env:MONITOR_DIR 'Monitor.exe';" ^
  "$desktop = [Environment]::GetFolderPath('Desktop');" ^
- "$link = Join-Path $desktop 'Monitor.lnk';" ^
+ "$link = Join-Path $desktop 'NekoScope.lnk';" ^
  "$shell = New-Object -ComObject WScript.Shell;" ^
  "$shortcut = $shell.CreateShortcut($link);" ^
  "$shortcut.TargetPath = $app;" ^
  "$shortcut.WorkingDirectory = $env:MONITOR_DIR.TrimEnd('\\');" ^
  "$shortcut.IconLocation = $app + ',0';" ^
- "$shortcut.Description = 'Monitor serial / TCP frame monitor';" ^
+ "$shortcut.Description = 'NekoScope serial / TCP frame monitor';" ^
  "$shortcut.Save()"
 if errorlevel 1 (
     echo Failed to create the desktop shortcut.
     pause
     exit /b 1
 )
-echo Desktop shortcut created: Monitor
+echo Desktop shortcut created: NekoScope
 pause
 """
 
@@ -99,7 +100,7 @@ def write_version_file() -> None:
     StringFileInfo([
       StringTable('040904B0', [
         StringStruct('CompanyName', '{APP_TITLE}'),
-        StringStruct('FileDescription', 'Monitor serial / TCP frame monitor'),
+        StringStruct('FileDescription', 'NekoScope serial / TCP frame monitor'),
         StringStruct('FileVersion', '{VERSION}'),
         StringStruct('InternalName', '{APP_NAME}'),
         StringStruct('OriginalFilename', '{APP_NAME}.exe'),
@@ -119,6 +120,15 @@ def write_shortcut_script() -> Path:
     path = APP_DIR / SHORTCUT_NAME
     path.write_text(SHORTCUT_SCRIPT, encoding="ascii")
     return path
+
+
+def write_icon_file() -> None:
+    """由应用内矢量图标生成 exe 图标，避免 PyInstaller 默认图标。"""
+
+    from monitor.icons import write_ico
+
+    WORK.mkdir(parents=True, exist_ok=True)
+    write_ico(ICON_FILE)
 
 
 def build_command() -> list[str]:
@@ -147,6 +157,8 @@ def build_command() -> list[str]:
         cmd += ["--add-data", f"{ASSETS}{os.pathsep}monitor/assets"]
     if VERSION_FILE.exists():
         cmd += ["--version-file", str(VERSION_FILE)]
+    if ICON_FILE.exists():
+        cmd += ["--icon", str(ICON_FILE)]
     cmd.append(str(ENTRY))
     return cmd
 
@@ -178,6 +190,7 @@ def main() -> None:
         return
 
     write_version_file()
+    write_icon_file()
     print(f"开始打包分开版 {APP_NAME}.exe（v{VERSION}，目录版）...")
     subprocess.run(build_command(), cwd=ROOT, check=True)
 

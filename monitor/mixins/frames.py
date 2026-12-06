@@ -77,7 +77,7 @@ class FramesMixin:
 
         if self._paused:
             self.status_hint.setText(
-                f"已暂停显示 · 后台仍在解析 · 缓冲 {len(self._paused_frames)} 帧"
+                f"已暂停显示 · 后台仍在收 · 缓冲 {len(self._paused_frames)} 帧 · 空格继续"
             )
         else:
             self.status_hint.setText(
@@ -88,7 +88,7 @@ class FramesMixin:
         self._paused = paused
         self.frame_panel.set_paused(paused)
         if paused:
-            self.status_hint.setText("已暂停显示 · 后台仍在解析")
+            self.status_hint.setText("已暂停显示 · 后台仍在收 · 空格继续")
         else:
             if self._paused_frames:
                 pending = list(self._paused_frames)

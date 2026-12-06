@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QSettings, QTimer, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QApplication,
     QComboBox,
     QDialog,
@@ -13,11 +14,13 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QSpinBox,
     QSplitter,
     QStackedWidget,
+    QTextEdit,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -65,12 +68,32 @@ SOURCE_TIPS = {
     "replay": "回放录制轨迹",
 }
 
+SPACE = QKeySequence(Qt.Key.Key_Space)
+
+
+def _pause_uses_space(sequence: str) -> bool:
+    """暂停快捷键留空或就是空格时，无需再额外绑定空格。"""
+    if not sequence:
+        return True
+    return QKeySequence(sequence) == SPACE
+
+
+def _wants_space(widget: QWidget | None) -> bool:
+    """焦点在可输入控件里时，空格应作为字符输入，不能触发暂停。"""
+    while widget is not None:
+        if isinstance(widget, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox)):
+            return True
+        if isinstance(widget, QComboBox) and widget.isEditable():
+            return True
+        widget = widget.parentWidget()
+    return False
+
 
 class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
     def __init__(self) -> None:
         super().__init__()
         self.dark = False
-        self.setWindowTitle("Monitor · 通用报文监视器")
+        self.setWindowTitle("NekoScope · 通用报文监视器")
         self.setWindowIcon(app_icon())
         self.setMinimumSize(1000, 600)
         self.resize(1420, 880)
@@ -108,6 +131,7 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
             self._center_on_screen()
 
         self._install_shortcuts()
+        self._install_space_pause()
         self.set_status(self._source_hint(self.source_combo.currentIndex()))
 
     # ---------------------------------------------------------- 布局
@@ -167,7 +191,7 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         logo.setFixedSize(30, 30)
         row.addWidget(logo)
 
-        title = QLabel("Monitor")
+        title = QLabel("NekoScope")
         title.setObjectName("brand")
         title.setToolTip("通用报文监视 · 帧级时序与发送频率")
         row.addWidget(title)
@@ -472,6 +496,25 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
             shortcut.activated.connect(slot)
             self._shortcuts[key] = shortcut
+        self._sync_space_pause()
+
+    def _install_space_pause(self) -> None:
+        # 空格固定用于暂停 / 继续显示：数据照常接收，只冻结报文表刷新。
+        self._space_pause = QShortcut(SPACE, self)
+        self._space_pause.setContext(Qt.ShortcutContext.WindowShortcut)
+        self._space_pause.activated.connect(self.frame_panel.pause_btn.click)
+        app = QApplication.instance()
+        if app is not None:
+            app.focusChanged.connect(self._sync_space_pause)
+        self._sync_space_pause()
+
+    def _sync_space_pause(self, *_args) -> None:
+        # 输入框里空格要能正常打字，暂停快捷键设为空格时也不必重复绑定。
+        shortcut = getattr(self, "_space_pause", None)
+        if shortcut is None:
+            return
+        blocked = _pause_uses_space(self._shortcut_keys.get("pause", ""))
+        shortcut.setEnabled(not blocked and not _wants_space(QApplication.focusWidget()))
 
     def _shortcut_slot(self, key: str):
         return {

@@ -21,6 +21,7 @@ ASSETS = ROOT / "monitor" / "assets"
 DIST = ROOT / "dist"
 WORK = ROOT / "build"
 VERSION_FILE = WORK / "version_info.txt"
+ICON_FILE = WORK / "Monitor.ico"
 
 # 运行期动态导入 / 按名称加载的模块，PyInstaller 静态分析看不到
 HIDDEN_IMPORTS = [
@@ -65,12 +66,12 @@ def write_version_file() -> None:
   kids=[
     StringFileInfo([
       StringTable('040904B0', [
-        StringStruct('CompanyName', 'Monitor'),
-        StringStruct('FileDescription', 'Monitor serial / TCP frame monitor'),
+        StringStruct('CompanyName', 'NekoScope'),
+        StringStruct('FileDescription', 'NekoScope serial / TCP frame monitor'),
         StringStruct('FileVersion', '{VERSION}'),
         StringStruct('InternalName', '{APP_NAME}'),
         StringStruct('OriginalFilename', '{APP_NAME}.exe'),
-        StringStruct('ProductName', 'Monitor'),
+        StringStruct('ProductName', 'NekoScope'),
         StringStruct('ProductVersion', '{VERSION}')
       ])
     ]),
@@ -84,6 +85,15 @@ def write_version_file() -> None:
 
 def sha256_of(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_icon_file() -> None:
+    """由应用内矢量图标生成 exe 图标，避免 PyInstaller 默认图标。"""
+
+    from monitor.icons import write_ico
+
+    WORK.mkdir(parents=True, exist_ok=True)
+    write_ico(ICON_FILE)
 
 
 def build_command() -> list[str]:
@@ -112,6 +122,8 @@ def build_command() -> list[str]:
         cmd += ["--add-data", f"{ASSETS}{os.pathsep}monitor/assets"]
     if VERSION_FILE.exists():
         cmd += ["--version-file", str(VERSION_FILE)]
+    if ICON_FILE.exists():
+        cmd += ["--icon", str(ICON_FILE)]
     cmd.append(str(ENTRY))
     return cmd
 
@@ -130,6 +142,7 @@ def main() -> None:
         return
 
     write_version_file()
+    write_icon_file()
     print(f"开始打包 {APP_NAME}.exe（v{VERSION}，单文件）...")
     subprocess.run(build_command(), cwd=ROOT, check=True)
 

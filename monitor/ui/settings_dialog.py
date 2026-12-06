@@ -24,6 +24,8 @@ _HEX_PREVIEW = (
     "0008  01 03 14 00 16 10 18 00"
 )
 
+_SPACE_TEXT = "Space"  # QKeySequence PortableText 里的空格键写法
+
 
 class SettingsDialog(QDialog):
     def __init__(self, serial: dict, hex_font_size: int, shortcuts: dict, parent=None):
@@ -161,7 +163,8 @@ class SettingsDialog(QDialog):
             form.addRow(field_label(label), edit)
         layout.addLayout(form)
         layout.addWidget(hint_label(
-            "点击输入框后直接按组合键；留空表示不绑定。重复的快捷键无法保存。"
+            "点击输入框后直接按组合键；留空表示不绑定。重复的快捷键无法保存；"
+            "空格固定用于暂停 / 继续显示（输入框内仍可正常输入空格）。"
         ))
         layout.addStretch(1)
         return page
@@ -182,6 +185,14 @@ class SettingsDialog(QDialog):
             text = _portable(self.shortcut_edits[key].keySequence())
             if not text:
                 continue
+            if text == _SPACE_TEXT and key != "pause":
+                QMessageBox.warning(
+                    self,
+                    "快捷键被占用",
+                    f"“{label}”不能用空格：空格固定用于暂停 / 继续显示，"
+                    "请换一个组合键。",
+                )
+                return
             if text in seen:
                 QMessageBox.warning(
                     self,

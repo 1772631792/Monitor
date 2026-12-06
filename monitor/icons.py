@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import struct
 from functools import lru_cache
+from pathlib import Path
 
-from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtCore import QByteArray, QBuffer, QIODevice, Qt
+from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 _SHAPES = {
@@ -57,20 +59,104 @@ def icon(name: str, size: int = 16, color: str = "#7C8CA0") -> QIcon:
     return _icon_cached(name, size, color)
 
 
+# 应用图标：奶油色猫耳显示器 + 薄荷色波形，扁平描边、无渐变。
+# 大尺寸保留腮红与录制点；≤24px 换用加粗简化稿，避免细节糊成灰点。
+_APP_ICON_FULL = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>
+  <path d='M9 26 L14 6 L33 16 Z' fill='#FFF3DF' stroke='#22303F' stroke-width='3.4' stroke-linejoin='round'/>
+  <path d='M31 16 L50 6 L55 26 Z' fill='#FFF3DF' stroke='#22303F' stroke-width='3.4' stroke-linejoin='round'/>
+  <path d='M15 21 L17 11 L28.5 16.5 Z' fill='#FF9FB4'/>
+  <path d='M35.5 16.5 L47 11 L49 21 Z' fill='#FF9FB4'/>
+  <rect x='4' y='14' width='56' height='44' rx='12' fill='#FFF3DF' stroke='#22303F' stroke-width='3.6'/>
+  <rect x='10' y='21' width='44' height='27' rx='7' fill='#16324A'/>
+  <path d='M13 35.5 h6 l3.5-9 5 15 4.5-11 3 5 H51' fill='none'
+        stroke='#57F0C0' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round'/>
+  <circle cx='47' cy='26' r='2.6' fill='#FF7C9A'/>
+  <ellipse cx='15.5' cy='52' rx='3.8' ry='2.2' fill='#FFAFC1'/>
+  <ellipse cx='48.5' cy='52' rx='3.8' ry='2.2' fill='#FFAFC1'/>
+</svg>"""
+
+_APP_ICON_SMALL = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>
+  <path d='M7 26 L13 4 L34 17 Z' fill='#FFF3DF' stroke='#22303F' stroke-width='4.6' stroke-linejoin='round'/>
+  <path d='M30 17 L51 4 L57 26 Z' fill='#FFF3DF' stroke='#22303F' stroke-width='4.6' stroke-linejoin='round'/>
+  <path d='M14 21 L16.5 9.5 L29 17 Z' fill='#FF9FB4'/>
+  <path d='M35 17 L47.5 9.5 L50 21 Z' fill='#FF9FB4'/>
+  <rect x='3' y='13' width='58' height='46' rx='13' fill='#FFF3DF' stroke='#22303F' stroke-width='4.6'/>
+  <rect x='9' y='20' width='46' height='30' rx='7' fill='#16324A'/>
+  <path d='M12 35 h8 l4.5-10 6 17 5-12 3.5 5 H52' fill='none'
+        stroke='#57F0C0' stroke-width='4.4' stroke-linecap='round' stroke-linejoin='round'/>
+</svg>"""
+
+APP_ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)
+
+
+def _render_image(svg: str, size: int) -> QImage:
+    """用 QImage 渲染，不需要 QGuiApplication，打包脚本生成 .ico 时可复用。"""
+    renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+    image = QImage(size, size, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    renderer.render(painter)
+    painter.end()
+    return image
+
+
+def app_icon_image(size: int) -> QImage:
+    svg = _APP_ICON_SMALL if size <= 24 else _APP_ICON_FULL
+    return _render_image(svg, size)
+
+
 @lru_cache(maxsize=1)
 def app_icon() -> QIcon:
-    """白底圆角 + 青绿脉冲线，窗口、任务栏统一。"""
-    svg = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>
-    <rect x='1' y='1' width='62' height='62' rx='15' fill='#FFFFFF'/>
-    <rect x='2' y='2' width='60' height='60' rx='14' fill='none'
-          stroke='#D9E3EF' stroke-width='2'/>
-    <rect x='12' y='16' width='40' height='32' rx='6' fill='none'
-          stroke='#0AA88F' stroke-width='3' opacity='0.35'/>
-    <path d='M14 33h8l4-9 5 18 4-13 3 4h12' fill='none'
-          stroke='#0AA88F' stroke-width='3.4' stroke-linecap='round'
-          stroke-linejoin='round'/>
-    </svg>"""
+    """奶油色猫耳显示器 + 薄荷波形：窗口、任务栏、桌面快捷方式统一。"""
     result = QIcon()
-    for size in (16, 24, 32, 48, 64, 128, 256):
-        result.addPixmap(_pixmap(svg, size, "#0AA88F"))
+    for size in APP_ICON_SIZES:
+        result.addPixmap(QPixmap.fromImage(app_icon_image(size)))
     return result
+
+
+def _dib_frame(image: QImage) -> bytes:
+    """32 位 DIB 帧：老版本外壳也能正确读取小尺寸图标。"""
+    image = image.convertToFormat(QImage.Format.Format_ARGB32)
+    size = image.width()
+    row_bytes = size * 4
+    bits = image.constBits()
+    rows = [
+        bytes(bits[y * image.bytesPerLine(): y * image.bytesPerLine() + row_bytes])
+        for y in range(size)
+    ]
+    pixels = b"".join(reversed(rows))
+    mask_row = ((size + 31) // 32) * 4
+    mask = b"\x00" * (mask_row * size)
+    header = struct.pack(
+        "<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0, len(pixels) + len(mask), 0, 0, 0, 0
+    )
+    return header + pixels + mask
+
+
+def write_ico(path: str | Path) -> Path:
+    """写出多尺寸 .ico（≤128px 用 DIB、256px 用 PNG），供 PyInstaller 嵌入 exe。"""
+    frames: list[bytes] = []
+    for size in APP_ICON_SIZES:
+        image = app_icon_image(size)
+        if size >= 256:
+            buffer = QBuffer()
+            buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+            image.save(buffer, "PNG")
+            frames.append(bytes(buffer.data()))
+        else:
+            frames.append(_dib_frame(image))
+
+    header = struct.pack("<HHH", 0, 1, len(frames))
+    offset = 6 + 16 * len(frames)
+    entries = b""
+    for size, data in zip(APP_ICON_SIZES, frames):
+        side = 0 if size >= 256 else size
+        entries += struct.pack("<BBBBHHII", side, side, 0, 0, 1, 32, len(data), offset)
+        offset += len(data)
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(header + entries + b"".join(frames))
+    return target

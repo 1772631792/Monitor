@@ -90,7 +90,7 @@ class FramePanel(QFrame):
         self.pause_btn.clicked.connect(
             lambda _checked=False: self.pause_toggled.emit(self.pause_btn.isChecked())
         )
-        self.pause_btn.setToolTip("暂停 / 继续显示（Ctrl+P）")
+        self.pause_btn.setToolTip("暂停 / 继续显示（Ctrl+P 或 空格）")
         row.addWidget(self.pause_btn)
 
         self.clear_btn = QPushButton("清空")
