@@ -1,4 +1,8 @@
-# Monitor
+# NekoScope · 猫耳报文监视器
+
+<p align="center">
+  <img src="docs/icon.png" width="104" alt="NekoScope 图标">
+</p>
 
 通用报文监视器：**帧级时序 + 发送频率 + 请求/响应配对 + 录制回放 + 模拟注入**。
 
@@ -9,6 +13,22 @@ CRC 错和频率漂移。
 结构参考 [VOFA_Flash](https://github.com/1772631792/VOFA_Flash)：`theme / icons /
 widgets / protocol / transport / mixins / ui` 分层；视觉参考 USB Tool 的白色大圆角
 卡片、青绿强调色、胶囊状态和明亮/深色双主题。
+
+## 预览
+
+以下均为**模拟模式**截图：01/02 从站轮询、1 s 写寄存器事务，周期性注入异常与 CRC 错。
+
+浅色主题：
+
+![模拟模式 · 浅色主题](docs/neko-sim-light.png)
+
+深色主题：
+
+![模拟模式 · 深色主题](docs/neko-sim-dark.png)
+
+勾选「仅异常」并切到 HEX 视图，直接定位 CRC 错与异常响应：
+
+![仅异常与 HEX 视图](docs/neko-sim-hex.png)
 
 ## 快速开始
 
@@ -31,6 +51,8 @@ python main.py
   以及可自定义的快捷键；默认 8N1，串口参数下次连接生效
 - **快捷键**：F5 开始/停止、Ctrl+P 暂停、Ctrl+L 清空、Ctrl+E 导出、Ctrl+S 录制、
   Ctrl+F 搜索、Ctrl+H HEX 视图、Ctrl+T 主题、Ctrl+, 设置
+- **空格暂停**：空格随时暂停 / 继续报文表刷新；后台照常接收与解析，恢复后补齐缓冲帧，
+  搜索框、发送框等输入位置仍按普通空格输入
 - **窄屏适配**：窗口可缩到 1000×600，顶栏自动进入紧凑模式，不再裁掉右侧按钮
 - **帧优先**：一帧一行；列 `# / 时间 / 周期 / 方向 / 地址 / 功能 / 摘要 / 配对 / 状态`
 - **分帧**：Modbus RTU、Modbus ASCII、Modbus TCP、宇电 AIBus、文本行、原始字节、自动识别
