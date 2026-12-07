@@ -9,6 +9,8 @@ from pathlib import Path
 
 from .model import Frame, ROLE_LABELS, STATUS_LABELS, fmt_ms
 
+MAX_CSV_FRAMES = 30000
+
 
 def export_csv(path: str | Path, frames: list[Frame]) -> None:
     with Path(path).open("w", encoding="utf-8-sig", newline="") as handle:
@@ -95,6 +97,10 @@ def load_csv(path: str | Path) -> list[Frame]:
                 frames.append(frame)
             except (TypeError, ValueError, KeyError, json.JSONDecodeError) as exc:
                 raise ValueError(f"第 {line} 行无法导入：{exc}") from exc
+            if len(frames) > MAX_CSV_FRAMES:
+                raise ValueError(
+                    f"CSV 超过 {MAX_CSV_FRAMES} 帧，请先拆分或只保留需要分析的片段"
+                )
     return frames
 
 

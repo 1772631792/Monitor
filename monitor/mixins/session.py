@@ -34,8 +34,16 @@ class SessionMixin:
         if not path:
             return
         try:
+            if Path(path).stat().st_size > 64 * 1024 * 1024:
+                QMessageBox.warning(
+                    self,
+                    "文件过大",
+                    "CSV 超过 64 MB，导入会让界面长时间无响应。\n"
+                    "请先在 Excel / 脚本里裁剪到需要分析的片段。",
+                )
+                return
             frames = load_csv(path)
-        except (OSError, UnicodeError, ValueError) as exc:
+        except (OSError, UnicodeError, ValueError, MemoryError) as exc:
             QMessageBox.warning(self, "导入失败", str(exc))
             return
         if not frames:

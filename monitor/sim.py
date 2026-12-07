@@ -123,6 +123,8 @@ class SimSource(BaseTransport):
             self._run_compoway(base_mono, base_wall)
         elif self.protocol == "fins":
             self._run_fins(base_mono, base_wall)
+        elif self.protocol == "can":
+            self._run_can(base_mono, base_wall)
         else:
             self._run_modbus(base_mono, base_wall)
 
@@ -338,6 +340,72 @@ class SimSource(BaseTransport):
 
             last_out = self._flush_events(events, now, wall, last_out)
             self.msleep(1)
+
+    # ---------------------------------------------------------- CAN / SLCAN
+    def _run_can(self, base_mono: float, base_wall: float) -> None:
+        # 适配器版本信息，随后是总线上的广播帧
+        self.data_received.emit(base_wall, b"V1013\r")
+        polls = [
+            {"id": 0x100, "ext": False, "dlc": 8, "period": 0.02, "offset": 0.02,
+             "remote": False, "count": 0},
+            {"id": 0x200, "ext": False, "dlc": 4, "period": 0.10, "offset": 0.05,
+             "remote": False, "count": 0},
+            {"id": 0x18FEF100, "ext": True, "dlc": 8, "period": 0.20, "offset": 0.10,
+             "remote": False, "count": 0},
+            {"id": 0x300, "ext": False, "dlc": 4, "period": 1.0, "offset": 0.30,
+             "remote": True, "count": 0},
+        ]
+        next_due = {index: base_mono + poll["offset"] for index, poll in enumerate(polls)}
+
+        def wall(mono: float) -> float:
+            return base_wall + (mono - base_mono) * 1.0
+
+        while self._running and not self.isInterruptionRequested():
+            now = time.monotonic()
+            for index, poll in enumerate(polls):
+                if now < next_due[index]:
+                    continue
+                due = next_due[index]
+                next_due[index] = due + poll["period"]
+                if next_due[index] < now - poll["period"]:
+                    next_due[index] = now
+                poll["count"] += 1
+                count = poll["count"]
+
+                if poll["remote"]:
+                    line = self._can_remote(poll["id"], poll["dlc"], poll["ext"])
+                else:
+                    base = int((due - base_mono) * 1000) & 0xFFFF
+                    data = self._can_payload(poll["id"], base, poll["dlc"])
+                    if poll["id"] == 0x100 and count % 17 == 0:
+                        data = data[:4]
+                    line = self._can_data(poll["id"], data, poll["ext"], poll["dlc"])
+                self.data_received.emit(wall(due), line)
+
+            self.msleep(1)
+
+    @staticmethod
+    def _can_payload(can_id: int, base: int, dlc: int) -> bytes:
+        if can_id == 0x100:
+            return bytes([base & 0xFF, (base >> 8) & 0xFF, 0x10, 0x20, 0x30, 0x40,
+                          (~base) & 0xFF, ((~base) >> 8) & 0xFF])[:dlc]
+        if can_id == 0x200:
+            value = 200 + base % 500
+            return value.to_bytes(2, "big") + b"\x01\x00"[:max(0, dlc - 2)]
+        return bytes([(base + offset * 11) & 0xFF for offset in range(dlc)])
+
+    @staticmethod
+    def _can_data(can_id: int, data: bytes, extended: bool, dlc: int | None = None) -> bytes:
+        prefix = b"T" if extended else b"t"
+        id_text = f"{can_id:08X}" if extended else f"{can_id:03X}"
+        dlc = len(data) if dlc is None else dlc
+        return prefix + id_text.encode() + f"{dlc:X}".encode() + data.hex().upper().encode() + b"\r"
+
+    @staticmethod
+    def _can_remote(can_id: int, dlc: int, extended: bool) -> bytes:
+        prefix = b"R" if extended else b"r"
+        id_text = f"{can_id:08X}" if extended else f"{can_id:03X}"
+        return prefix + id_text.encode() + f"{dlc:X}".encode() + b"\r"
 
     # ---------------------------------------------------------- 公共
     def _flush_events(self, events, now: float, wall, last_out: float) -> float:

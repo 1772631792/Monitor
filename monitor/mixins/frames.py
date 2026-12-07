@@ -36,6 +36,12 @@ class FramesMixin:
             lambda _index: self.period_panel.set_protocol(self.protocol_combo.currentData() or "auto")
         )
         self.period_panel.set_protocol(self.protocol_combo.currentData() or "auto")
+        self.frame_panel.set_protocol(self.protocol_combo.currentData() or "auto")
+        self.protocol_combo.currentIndexChanged.connect(
+            lambda _index: self.frame_panel.set_protocol(
+                self.protocol_combo.currentData() or "auto"
+            )
+        )
         self.engine.cleared.connect(self._on_cleared)
 
         self.frame_panel.selection_changed.connect(self.detail_panel.show_frame)

@@ -152,6 +152,9 @@ FINS_AREA_NAMES = {
     0xB3: "AR 位",
 }
 
+CAN_DLC_LENGTHS = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8,
+                   9: 12, 10: 16, 11: 20, 12: 24, 13: 32, 14: 48, 15: 64}
+
 
 def compoway_bcc(data: bytes) -> int:
     """CompoWay/F 的 BCC：节点号到 ETX（含）逐字节异或。"""
@@ -221,6 +224,8 @@ def decode_frame(raw: bytes, kind: str, aibus_addrs: set[int] | None = None) -> 
             return _decode_compoway(raw)
         if kind == "fins":
             return _decode_fins(raw)
+        if kind == "can":
+            return _decode_can(raw)
         if kind == "text":
             return _decode_text(raw)
     except Exception as exc:  # 畸形帧不能把界面带崩
@@ -257,6 +262,107 @@ def _decode_text(raw: bytes) -> Decoded:
     shown = "".join(ch if ch.isprintable() else "·" for ch in text).strip()
     decoded.summary = shown[:120] if shown else f"{len(raw)} 字节"
     decoded.fields = [("文本", shown), ("长度", f"{len(raw)} 字节")]
+    return decoded
+
+
+def _decode_can(raw: bytes) -> Decoded:
+    """CAN / SLCAN：t/T 标准/扩展数据帧，r/R 远程帧，d/D CAN FD。
+
+    适配器信息行（V、N、F 等）也保留在报文流里，方便确认设备状态。
+    """
+
+    decoded = Decoded()
+    text = raw.decode("ascii", errors="replace").strip("\r\n ")
+    if not text:
+        decoded.status = "TRUNC"
+        decoded.summary = "空 CAN 帧"
+        return decoded
+
+    prefix = text[0]
+    if prefix not in "tTrRdD":
+        decoded.role = "?"
+        decoded.summary = f"CAN 适配器信息 · {text[:36]}"
+        decoded.fields = [("内容", text[:120]), ("长度", f"{len(raw)} 字节")]
+        return decoded
+
+    extended = prefix in "TRD"
+    remote = prefix in "rR"
+    fd = prefix in "dD"
+    id_len = 8 if extended else 3
+    if len(text) < id_len + 2:
+        decoded.status = "TRUNC"
+        decoded.summary = "CAN 帧过短"
+        decoded.fields = [("内容", text), ("长度", f"{len(raw)} 字节")]
+        return decoded
+
+    id_text = text[1:1 + id_len]
+    dlc_text = text[1 + id_len:2 + id_len]
+    try:
+        can_id = int(id_text, 16)
+        dlc = int(dlc_text, 16)
+    except ValueError:
+        decoded.status = "NOISE"
+        decoded.summary = "CAN ID / DLC 不是十六进制"
+        decoded.fields = [("内容", text), ("长度", f"{len(raw)} 字节")]
+        return decoded
+    if not fd and dlc > 8:
+        decoded.status = "NOISE"
+        decoded.summary = f"CAN DLC {dlc} 超过 8（非 CAN FD 帧）"
+        decoded.fields = [("内容", text), ("长度", f"{len(raw)} 字节")]
+        return decoded
+
+    decoded.addr = can_id
+    decoded.param = dlc
+    decoded.role = "?"
+
+    length = CAN_DLC_LENGTHS.get(dlc, dlc) if fd else dlc
+    if remote:
+        length = 0
+    data_text = text[2 + id_len:]
+    required = length * 2
+    if len(data_text) < required:
+        decoded.status = "TRUNC"
+        decoded.summary = f"CAN 0x{can_id:X} DLC {dlc} 数据不足"
+        decoded.fields = [
+            ("ID", f"0x{can_id:X}"),
+            ("DLC", str(dlc)),
+            ("内容", text),
+            ("长度", f"{len(raw)} 字节"),
+        ]
+        return decoded
+
+    try:
+        data = bytes.fromhex(data_text[:required]) if required else b""
+    except ValueError:
+        decoded.status = "NOISE"
+        decoded.summary = "CAN 数据不是十六进制"
+        decoded.fields = [("内容", text), ("长度", f"{len(raw)} 字节")]
+        return decoded
+
+    if len(data_text) > required:
+        decoded.status = "CHECK"
+        decoded.note = "DLC 之后还有多余字符"
+
+    id_display = f"0x{can_id:08X}" if extended else f"0x{can_id:03X}"
+    kind = "扩展帧" if extended else "标准帧"
+    if fd:
+        kind += " · CAN FD"
+    if remote:
+        kind += " · 远程帧"
+    summary = f"{id_display} [{'R' if remote else ''}{dlc}]"
+    if data:
+        summary += " " + data.hex(" ").upper()[:36]
+    decoded.summary = summary
+
+    decoded.fields = [
+        ("帧类型", kind),
+        ("ID", f"{id_display}（{can_id}）"),
+        ("DLC", f"{dlc}" + (f"（{length} 字节）" if fd else "")),
+    ]
+    if data:
+        decoded.fields.append(("数据", data.hex(" ").upper()))
+        decoded.fields.append(("ASCII", "".join(chr(b) if 32 <= b < 127 else "·" for b in data)))
+    decoded.fields.append(("长度", f"{len(raw)} 字节"))
     return decoded
 
 
@@ -1158,6 +1264,29 @@ class FinsFramer(BaseFramer):
         return out
 
 
+class CanFramer(BaseFramer):
+    """CAN / SLCAN：一行一帧，t/T/r/R/d/D 前缀，CR/LF 结尾。"""
+
+    kind = "can"
+    MAX_LINE = 192
+
+    def _parse(self, final: bool) -> list[bytes]:
+        out: list[bytes] = []
+        while True:
+            positions = [pos for pos in (self.buf.find(b"\r"), self.buf.find(b"\n")) if pos >= 0]
+            if not positions:
+                if len(self.buf) > self.MAX_LINE:
+                    out.append(bytes(self.buf))
+                    self.buf.clear()
+                break
+            end = min(positions)
+            line = bytes(self.buf[:end + 1])
+            del self.buf[:end + 1]
+            if line.strip():
+                out.append(line)
+        return out
+
+
 class AutoFramer(BaseFramer):
     """首包嗅探：FINS → CompoWay/F → 冒号 ASCII → RTU → MBAP。"""
 
@@ -1207,6 +1336,8 @@ class AutoFramer(BaseFramer):
                 return ModbusRtuFramer()
         if AutoFramer._looks_compoway(data):
             return CompowayFFramer()
+        if AutoFramer._looks_can(data):
+            return CanFramer()
         if len(data) >= 7 and data[2:4] == b"\x00\x00":
             length = _be16(data, 4)
             if 2 <= length <= 260 and len(data) >= 6 + length:
@@ -1223,6 +1354,19 @@ class AutoFramer(BaseFramer):
         # 第 4~5 字节是子地址或命令文本，CompoWay/F 只用 ASCII 十六进制
         return all(chr(byte) in "0123456789ABCDEFabcdef" for byte in data[3:5])
 
+    @staticmethod
+    def _looks_can(data: bytes) -> bool:
+        line = data.split(b"\r", 1)[0].split(b"\n", 1)[0].strip()
+        if len(line) < 5:
+            return False
+        prefix = line[0:1]
+        if prefix not in b"tTrRdD":
+            return False
+        id_len = 8 if prefix in b"TRD" else 3
+        if len(line) < id_len + 2:
+            return False
+        return all(chr(byte) in "0123456789ABCDEFabcdef" for byte in line[1:id_len + 2])
+
 
 FRAMERS = {
     "auto": ("自动识别", AutoFramer),
@@ -1232,6 +1376,7 @@ FRAMERS = {
     "aibus": ("宇电 AIBus", AibusFramer),
     "compoway": ("欧姆龙 CompoWay/F", CompowayFFramer),
     "fins": ("欧姆龙 FINS/TCP", FinsFramer),
+    "can": ("CAN / SLCAN", CanFramer),
     "text": ("文本行", TextFramer),
     "raw": ("原始字节", RawFramer),
 }

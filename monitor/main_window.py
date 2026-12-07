@@ -49,6 +49,7 @@ PROTOCOL_SHORT = {
     "aibus": "AIBus",
     "compoway": "CompoWay/F",
     "fins": "FINS/TCP",
+    "can": "CAN",
     "text": "文本行",
     "raw": "原始字节",
 }
@@ -61,6 +62,7 @@ PROTOCOL_TIPS = {
     "aibus": "宇电 AIBus",
     "compoway": "欧姆龙 CompoWay/F（STX/ETX/BCC）",
     "fins": "欧姆龙 FINS/TCP（默认端口 9600）",
+    "can": "CAN 2.0 / CAN FD（SLCAN 串口适配器）",
     "text": "文本行",
     "raw": "原始字节 / HEX",
 }
@@ -344,7 +346,7 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         sim.setSpacing(8)
         sim_hint = hint_label("5Hz / 2Hz / 1Hz + 异常")
         sim_hint.setWordWrap(False)
-        sim_hint.setToolTip("按所选协议生成 Modbus / CompoWay/F / FINS 流量；周期性注入异常、校验错和丢响应")
+        sim_hint.setToolTip("按所选协议生成 Modbus / CompoWay/F / FINS / CAN 流量；周期性注入异常、校验错和丢响应")
         sim.addWidget(sim_hint)
         sim.addStretch(1)
         self.param_stack.addWidget(sim_page)

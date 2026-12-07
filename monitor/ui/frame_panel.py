@@ -304,6 +304,10 @@ class FramePanel(QFrame):
     def select_latest(self) -> None:
         self._follow_latest()
 
+    def set_protocol(self, protocol: str) -> None:
+        """CAN 的 29 位 ID 比 Modbus 地址长，单独放宽地址列。"""
+        self.table.setColumnWidth(4, 96 if protocol == "can" else 52)
+
     def set_address_filter(self, address: int | None) -> None:
         self.show_group(None)
         self.proxy.set_address(address)

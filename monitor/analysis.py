@@ -285,9 +285,17 @@ class Analyzer:
         else:
             frame.role = "REQ"
             self.echo[key] = frame
+            if len(self.echo) > 2048:
+                # 长时间运行且地址/功能码组合很多时，避免回显表无限增长
+                self.echo.clear()
 
     @staticmethod
     def _group_of(frame: Frame, kind: str) -> tuple[str, str]:
+        if frame.protocol == "can":
+            if frame.addr is None:
+                return "can:adapter", "CAN 适配器"
+            label = f"CAN 0x{frame.addr:08X}" if frame.addr > 0x7FF else f"CAN 0x{frame.addr:03X}"
+            return f"can:{frame.addr:X}", label
         if frame.protocol == "compoway":
             if frame.addr is None:
                 return "compoway:other", "CW 其他"
