@@ -144,10 +144,12 @@ def release_body(version: str, assets: list[Path]) -> str:
     return f"""**NekoScope v{version}** — 猫耳报文监视器：帧级时序、发送频率、请求 / 响应配对与异常定位。
 
 ### 本次更新
-- 全新应用图标：猫耳显示器 + 薄荷波形，exe / 窗口 / 任务栏统一，内嵌 16–256 px 多尺寸
-- 空格随时暂停 / 继续显示：后台继续接收与解析，恢复后补齐缓冲帧；搜索框等输入位置空格照常输入
-- 设置面板：数据位 / 校验位 / 停止位 / 流控、HEX 字号、9 项可配置快捷键
-- 宇电 AIBus、Modbus RTU / ASCII / TCP、文本行、原始字节与自动识别
+- CAN / SLCAN：`t/T/r/R/d/D` 行分帧，标准 / 扩展帧、远程帧与 CAN FD，按 CAN ID 统计周期
+- 模拟模式按协议生成 Modbus / CompoWay/F / FINS / CAN 流量，含异常响应、校验错与断帧
+- CompoWay/F 请求响应识别与 BCC / 结束码；FINS/TCP 节点握手、DM 读写与请求配对
+- 周期面板分组定位、地址筛选、最近一帧预览；CSV 保留人工标记与分组
+- 稳定性：CSV 导入 64 MB / 30000 帧上限、`crash.log`、回显表与分帧缓冲上限
+- 猫耳图标、空格暂停、可配置快捷键、双主题与报文表 / HEX 字号调整
 
 ### 下载
 | 文件 | 大小 |
