@@ -76,6 +76,106 @@ def lrc8(data: bytes) -> int:
     return (-sum(data)) & 0xFF
 
 
+COMPOWAY_END_CODES = {
+    "00": "正常结束",
+    "0F": "命令错误",
+    "10": "奇偶校验错",
+    "11": "帧错误",
+    "12": "溢出错误",
+    "13": "BCC 错误",
+    "14": "格式错误",
+    "16": "子地址错误",
+    "18": "帧长度错误",
+}
+
+# 常见 4 字符 MRC/SRC；用于区分“子地址 + SID + 命令”的请求与“子地址 + 结束码”的响应
+COMPOWAY_COMMANDS = {
+    "0101", "0102", "0103", "0104", "0105",
+    "0201", "0202", "0301", "0302", "0401", "0402",
+    "0501", "0502", "0601", "0602", "0801",
+    "3005", "3006", "3007", "3008",
+    "3010", "3011", "3012", "3013", "3014", "3015", "3016",
+}
+
+FINS_TCP_COMMANDS = {
+    0: "节点地址请求",
+    1: "节点地址响应",
+    2: "FINS 帧",
+    3: "发送错误通知",
+}
+
+FINS_COMMAND_NAMES = {
+    0x0101: "存储区读",
+    0x0102: "存储区写",
+    0x0103: "存储区填充",
+    0x0104: "多存储区读",
+    0x0105: "存储区转送",
+    0x0201: "参数区读",
+    0x0202: "参数区写",
+    0x0203: "参数区填充",
+    0x0401: "切换到 RUN",
+    0x0402: "切换到 PROGRAM",
+    0x0501: "控制器数据读",
+    0x0502: "控制器数据写",
+    0x0601: "控制器状态读",
+    0x0602: "控制器状态写",
+    0x0701: "时钟读",
+    0x0702: "时钟写",
+    0x2101: "错误清除",
+    0x2201: "错误日志读",
+    0x2202: "错误日志清除",
+    0x2301: "文件读",
+    0x2302: "文件写",
+    0x2303: "文件删除",
+    0x2304: "文件复制",
+    0x2305: "文件改名",
+    0x2306: "文件创建 / 删除",
+    0x2307: "文件列表",
+    0x2308: "文件传输",
+}
+
+FINS_AREA_NAMES = {
+    0x00: "CIO",
+    0x01: "WR",
+    0x02: "HR",
+    0x03: "AR",
+    0x09: "TIM",
+    0x0A: "CNT",
+    0x82: "DM",
+    0xA0: "EM0",
+    0xA1: "EM1",
+    0xA2: "EM2",
+    0xA3: "EM3",
+    0xB0: "CIO 位",
+    0xB1: "WR 位",
+    0xB2: "HR 位",
+    0xB3: "AR 位",
+}
+
+
+def compoway_bcc(data: bytes) -> int:
+    """CompoWay/F 的 BCC：节点号到 ETX（含）逐字节异或。"""
+
+    value = 0
+    for byte in data:
+        value ^= byte
+    return value
+
+
+def _be32(data: bytes, offset: int) -> int:
+    return int.from_bytes(data[offset:offset + 4], "big")
+
+
+def _fins_command_name(func: int | None) -> str:
+    if func is None:
+        return "命令 —"
+    return FINS_COMMAND_NAMES.get(func, f"命令 {func:04X}")
+
+
+def _fins_area_name(code: int) -> str:
+    return FINS_AREA_NAMES.get(code, f"区域 {code:02X}")
+
+
 def _be16(data: bytes, offset: int) -> int:
     return int.from_bytes(data[offset:offset + 2], "big")
 
@@ -117,6 +217,10 @@ def decode_frame(raw: bytes, kind: str, aibus_addrs: set[int] | None = None) -> 
             return _decode_modbus(raw, kind)
         if kind == "aibus":
             return _decode_aibus(raw, aibus_addrs)
+        if kind == "compoway":
+            return _decode_compoway(raw)
+        if kind == "fins":
+            return _decode_fins(raw)
         if kind == "text":
             return _decode_text(raw)
     except Exception as exc:  # 畸形帧不能把界面带崩
@@ -153,6 +257,227 @@ def _decode_text(raw: bytes) -> Decoded:
     shown = "".join(ch if ch.isprintable() else "·" for ch in text).strip()
     decoded.summary = shown[:120] if shown else f"{len(raw)} 字节"
     decoded.fields = [("文本", shown), ("长度", f"{len(raw)} 字节")]
+    return decoded
+
+
+def _decode_compoway(raw: bytes) -> Decoded:
+    """CompoWay/F：STX + 节点 + 内容 + ETX + BCC + CR。
+
+    不同设备的命令文本长度不一致（4 字符 MRC/SRC 或 2 字符命令），
+    这里只做框架级校验和内容展示，方向由用户在报文内容里判断。
+    """
+
+    decoded = Decoded()
+    if len(raw) < 6 or raw[0] != 0x02:
+        decoded.status = "NOISE"
+        decoded.summary = f"CompoWay/F 帧头缺失 · {len(raw)} 字节"
+        decoded.fields = [("长度", f"{len(raw)} 字节"), ("HEX", raw.hex(" ").upper())]
+        return decoded
+    if raw[-1] != 0x0D or raw[-4] != 0x03:
+        decoded.status = "TRUNC"
+        decoded.summary = "CompoWay/F 帧尾不完整"
+        decoded.fields = [("长度", f"{len(raw)} 字节"), ("HEX", raw.hex(" ").upper())]
+        return decoded
+
+    body = raw[1:-3]
+    text_body = raw[1:-4]
+    bcc_raw = raw[-3:-1]
+    bcc_calc = compoway_bcc(body)
+    try:
+        bcc_rx = int(bcc_raw.decode("ascii"), 16)
+    except (UnicodeDecodeError, ValueError):
+        bcc_rx = None
+
+    text = text_body.decode("ascii", errors="replace")
+    node = text[:2]
+    rest = text[2:]
+    decoded.addr = int(node) if node.isdigit() else None
+
+    if bcc_rx is None:
+        decoded.status = "CHECK"
+        decoded.note = "BCC 不是两位十六进制"
+        bcc_text = bcc_raw.decode("ascii", errors="replace")
+    elif bcc_rx != bcc_calc:
+        decoded.status = "CHECK"
+        decoded.note = f"BCC 错：{bcc_rx:02X}，应为 {bcc_calc:02X}"
+        bcc_text = f"{bcc_rx:02X} ✗ 应为 {bcc_calc:02X}"
+    else:
+        bcc_text = f"{bcc_rx:02X} ✓"
+
+    role = "?"
+    summary = ""
+    fields: list[tuple[str, str]] = [("节点号", node or "—")]
+
+    if len(rest) >= 7 and rest[0:2] == "00" and rest[3:7].upper() in COMPOWAY_COMMANDS:
+        # 请求：子地址(2) + SID(1) + MRC/SRC(4) + 数据
+        sub, sid, command = rest[0:2], rest[2], rest[3:7].upper()
+        data = rest[7:]
+        role = "REQ"
+        decoded.func = int(command, 16)
+        summary = f"节点 {node} · {command}"
+        if data:
+            summary += f" · {data[:24]}"
+        fields.extend([("子地址", sub), ("SID", sid), ("命令", command)])
+        if data:
+            fields.append(("数据", data[:120]))
+    elif len(rest) >= 4 and rest[0:2] == "00" and rest[2:4].upper() in COMPOWAY_END_CODES:
+        # 响应：子地址(2) + 结束码(2) + 数据
+        sub, end = rest[0:2], rest[2:4].upper()
+        data = rest[4:]
+        end_name = COMPOWAY_END_CODES[end]
+        role = "RSP"
+        summary = f"节点 {node} · 结束码 {end} {end_name}"
+        if data:
+            summary += f" · {data[:24]}"
+        fields.extend([("子地址", sub), ("结束码", f"{end} {end_name}")])
+        if data:
+            fields.append(("数据", data[:120]))
+        if end != "00" and decoded.status == "OK":
+            decoded.status = "EXC"
+            decoded.note = f"结束码 {end}：{end_name}"
+    else:
+        # 2 字符命令方言或未知布局：按原文展示，不强行判断方向
+        summary = f"节点 {node} · {rest[:28] or '空'}"
+        fields.append(("内容", rest[:120] or "—"))
+        command = rest[:2]
+        if command and all(ch in "0123456789ABCDEFabcdef" for ch in command):
+            decoded.func = int(command, 16)
+
+    decoded.role = role
+    if bcc_rx is not None and bcc_rx != bcc_calc:
+        summary += " · BCC 错"
+    decoded.summary = summary
+    fields.append(("BCC", bcc_text))
+    fields.append(("长度", f"{len(raw)} 字节"))
+    decoded.fields = fields
+    return decoded
+
+
+def _decode_fins(raw: bytes) -> Decoded:
+    """FINS/TCP：4 字节 FINS 头 + 长度 + 命令 + 错误码 + FINS 帧。"""
+
+    decoded = Decoded()
+    if not raw.startswith(b"FINS"):
+        if len(raw) < 10:
+            decoded.status = "NOISE"
+            decoded.summary = f"FINS 帧头缺失 · {len(raw)} 字节"
+            decoded.fields = [("长度", f"{len(raw)} 字节"), ("HEX", raw.hex(" ").upper())]
+            return decoded
+        return _decode_fins_frame(raw, decoded)
+    if len(raw) < 16:
+        decoded.status = "TRUNC"
+        decoded.summary = "FINS/TCP 头部不完整"
+        decoded.fields = [("长度", f"{len(raw)} 字节"), ("HEX", raw.hex(" ").upper())]
+        return decoded
+
+    length = _be32(raw, 4)
+    command = _be32(raw, 8)
+    error = _be32(raw, 12)
+    payload = raw[16:8 + length] if length >= 8 else b""
+    decoded.fields = [
+        ("头部", "FINS/TCP"),
+        ("长度", f"{length} 字节"),
+        ("头部命令", f"0x{command:08X} {FINS_TCP_COMMANDS.get(command, '未知')}"),
+        ("头部错误", f"0x{error:08X}"),
+    ]
+    if error:
+        decoded.status = "EXC"
+        decoded.summary = f"FINS/TCP 错误 0x{error:08X}"
+        decoded.note = "FINS/TCP 头部返回错误码"
+        return decoded
+    if command in (0, 1):
+        node = int.from_bytes(payload[-4:], "big") if len(payload) >= 4 else None
+        decoded.addr = node
+        decoded.role = "?"
+        name = FINS_TCP_COMMANDS.get(command, "节点地址")
+        suffix = f" · 节点 0x{node:04X}" if node is not None else ""
+        decoded.summary = f"FINS/TCP {name}{suffix}"
+        if node is not None:
+            decoded.fields.append(("节点地址", f"0x{node:04X}（{node}）"))
+        decoded.fields.append(("长度", f"{len(raw)} 字节"))
+        return decoded
+    if command == 3:
+        decoded.status = "EXC"
+        decoded.summary = "FINS/TCP 发送错误通知"
+        decoded.note = "对端报告 FINS 帧发送失败"
+        return decoded
+    if not payload:
+        decoded.status = "TRUNC"
+        decoded.summary = "FINS/TCP 头后没有 FINS 帧"
+        return decoded
+    return _decode_fins_frame(payload, decoded)
+
+
+def _decode_fins_frame(raw: bytes, decoded: Decoded | None = None) -> Decoded:
+    decoded = decoded or Decoded()
+    if len(raw) < 10:
+        decoded.status = "TRUNC"
+        decoded.summary = "FINS 帧过短"
+        decoded.fields.append(("长度", f"{len(raw)} 字节"))
+        return decoded
+
+    icf = raw[0]
+    # ICF bit6：0 命令、1 响应（常见请求 0x80、响应 0xC0）
+    response = bool(icf & 0x40)
+    dna, da1, da2 = raw[3], raw[4], raw[5]
+    sna, sa1, sa2 = raw[6], raw[7], raw[8]
+    sid = raw[9]
+    addr = sa1 if response else da1
+    decoded.role = "RSP" if response else "REQ"
+    decoded.addr = addr
+
+    if len(raw) < 12:
+        decoded.status = "TRUNC"
+        decoded.summary = "FINS 命令码缺失"
+        return decoded
+
+    mrc, src = raw[10], raw[11]
+    func = (mrc << 8) | src
+    decoded.func = func
+    decoded.fields.extend([
+        ("目标", f"{dna:02X}-{da1:02X}-{da2:02X}"),
+        ("源", f"{sna:02X}-{sa1:02X}-{sa2:02X}"),
+        ("SID", f"{sid:02X}"),
+        ("命令", f"{mrc:02X}{src:02X} {_fins_command_name(func)}"),
+    ])
+
+    if response:
+        if len(raw) < 14:
+            decoded.status = "TRUNC"
+            decoded.summary = "FINS 响应码缺失"
+            return decoded
+        mres, sres = raw[12], raw[13]
+        data = raw[14:]
+        normal = mres == 0 and sres == 0
+        decoded.status = "OK" if normal else "EXC"
+        decoded.summary = (
+            f"FINS {addr:02X} · {_fins_command_name(func)} 响应 · "
+            + ("正常" if normal else f"错误 {mres:02X} {sres:02X}")
+        )
+        decoded.fields.append(
+            ("响应码", f"{mres:02X} {sres:02X}" + ("" if normal else "（错误）"))
+        )
+        if data:
+            decoded.fields.append(("数据", _preview(data, 16)))
+        return decoded
+
+    data = raw[12:]
+    summary = f"FINS {addr:02X} · {_fins_command_name(func)}"
+    if func in (0x0101, 0x0102, 0x0103, 0x0104, 0x0105) and len(data) >= 6:
+        area = data[0]
+        address = int.from_bytes(data[1:4], "big")
+        count = int.from_bytes(data[4:6], "big")
+        summary += f" · {_fins_area_name(area)} {address:06X} ×{count}"
+        decoded.fields.extend([
+            ("区域", _fins_area_name(area)),
+            ("地址", f"{address:06X}"),
+            ("数量", str(count)),
+        ])
+        if len(data) > 6:
+            decoded.fields.append(("写入数据", _preview(data[6:], 16)))
+    elif data:
+        decoded.fields.append(("数据", _preview(data, 16)))
+    decoded.summary = summary
     return decoded
 
 
@@ -760,8 +1085,81 @@ class AibusFramer(BaseFramer):
         return 0
 
 
+class CompowayFFramer(BaseFramer):
+    """CompoWay/F：STX 开头，ETX + 2 位 BCC + CR 结尾；BCC 由解码阶段校验。"""
+
+    kind = "compoway"
+
+    def _parse(self, final: bool) -> list[bytes]:
+        out: list[bytes] = []
+        while True:
+            start = self.buf.find(b"\x02")
+            if start < 0:
+                if len(self.buf) > 512:
+                    out.append(bytes(self.buf))
+                    self.buf.clear()
+                break
+            if start > 0:
+                out.append(bytes(self.buf[:start]))
+                del self.buf[:start]
+                continue
+            etx = self.buf.find(b"\x03", 1)
+            if etx < 0:
+                if len(self.buf) > 1024:
+                    out.append(bytes(self.buf))
+                    self.buf.clear()
+                break
+            end = etx + 4  # ETX + 2 位 BCC + CR
+            if len(self.buf) < end:
+                break
+            if self.buf[end - 1] != 0x0D:
+                # 不是完整的 CompoWay/F 帧：丢掉当前 STX，继续向后找
+                out.append(bytes(self.buf[:1]))
+                del self.buf[:1]
+                continue
+            out.append(bytes(self.buf[:end]))
+            del self.buf[:end]
+        return out
+
+
+class FinsFramer(BaseFramer):
+    """FINS/TCP：'FINS' + 4 字节长度 + 4 字节命令 + 4 字节错误码 + 数据。"""
+
+    kind = "fins"
+
+    def _parse(self, final: bool) -> list[bytes]:
+        out: list[bytes] = []
+        while True:
+            if len(self.buf) < 4:
+                break
+            if not self.buf.startswith(b"FINS"):
+                index = self.buf.find(b"FINS")
+                if index < 0:
+                    if len(self.buf) > 1024:
+                        out.append(bytes(self.buf))
+                        self.buf.clear()
+                    break
+                out.append(bytes(self.buf[:index]))
+                del self.buf[:index]
+                continue
+            if len(self.buf) < 8:
+                break
+            length = _be32(self.buf, 4)
+            if not 8 <= length <= 4096:
+                # 头部不可信：逐字节丢弃，避免卡死
+                out.append(bytes(self.buf[:1]))
+                del self.buf[:1]
+                continue
+            total = 8 + length
+            if len(self.buf) < total:
+                break
+            out.append(bytes(self.buf[:total]))
+            del self.buf[:total]
+        return out
+
+
 class AutoFramer(BaseFramer):
-    """首包嗅探：冒号→ASCII，MBAP→TCP，其余按 Modbus RTU。"""
+    """首包嗅探：FINS → CompoWay/F → 冒号 ASCII → RTU → MBAP。"""
 
     def __init__(self) -> None:
         super().__init__()
@@ -798,6 +1196,8 @@ class AutoFramer(BaseFramer):
 
     @staticmethod
     def _choose(data: bytes) -> BaseFramer:
+        if data.startswith(b"FINS"):
+            return FinsFramer()
         if data.startswith(b":"):
             return ModbusAsciiFramer()
         # 先看是否已经是一帧完整且 CRC 正确的 RTU：避免把起始地址 0x0000
@@ -805,11 +1205,23 @@ class AutoFramer(BaseFramer):
         for length in rtu_candidates(data):
             if length <= len(data) and crc_ok(data[:length]):
                 return ModbusRtuFramer()
+        if AutoFramer._looks_compoway(data):
+            return CompowayFFramer()
         if len(data) >= 7 and data[2:4] == b"\x00\x00":
             length = _be16(data, 4)
             if 2 <= length <= 260 and len(data) >= 6 + length:
                 return ModbusTcpFramer()
         return ModbusRtuFramer()
+
+    @staticmethod
+    def _looks_compoway(data: bytes) -> bool:
+        if not data.startswith(b"\x02") or len(data) < 5:
+            return False
+        node = data[1:3]
+        if not (node.isdigit() or node.lower() == b"xx"):
+            return False
+        # 第 4~5 字节是子地址或命令文本，CompoWay/F 只用 ASCII 十六进制
+        return all(chr(byte) in "0123456789ABCDEFabcdef" for byte in data[3:5])
 
 
 FRAMERS = {
@@ -818,6 +1230,8 @@ FRAMERS = {
     "modbus_ascii": ("Modbus ASCII", ModbusAsciiFramer),
     "modbus_tcp": ("Modbus TCP", ModbusTcpFramer),
     "aibus": ("宇电 AIBus", AibusFramer),
+    "compoway": ("欧姆龙 CompoWay/F", CompowayFFramer),
+    "fins": ("欧姆龙 FINS/TCP", FinsFramer),
     "text": ("文本行", TextFramer),
     "raw": ("原始字节", RawFramer),
 }

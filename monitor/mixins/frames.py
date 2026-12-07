@@ -30,6 +30,12 @@ class FramesMixin:
         self.engine.frames_updated.connect(self._on_frames_updated)
         self.engine.metrics_ready.connect(self._on_metrics)
         self.engine.groups_ready.connect(self.period_panel.refresh)
+        self.period_panel.address_changed.connect(self.frame_panel.set_address_filter)
+        self.period_panel.group_activated.connect(self.frame_panel.show_group)
+        self.protocol_combo.currentIndexChanged.connect(
+            lambda _index: self.period_panel.set_protocol(self.protocol_combo.currentData() or "auto")
+        )
+        self.period_panel.set_protocol(self.protocol_combo.currentData() or "auto")
         self.engine.cleared.connect(self._on_cleared)
 
         self.frame_panel.selection_changed.connect(self.detail_panel.show_frame)

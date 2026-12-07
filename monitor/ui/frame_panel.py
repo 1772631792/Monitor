@@ -135,6 +135,12 @@ class FramePanel(QFrame):
         self.next_mark_btn.setObjectName("quiet")
         self.next_mark_btn.clicked.connect(lambda: self.jump_mark(1))
         row.addWidget(self.next_mark_btn)
+        self.group_filter_btn = QPushButton()
+        self.group_filter_btn.setObjectName("quiet")
+        self.group_filter_btn.setToolTip("清除分组筛选，显示其他报文")
+        self.group_filter_btn.clicked.connect(lambda: self.show_group(None))
+        self.group_filter_btn.setVisible(False)
+        row.addWidget(self.group_filter_btn)
         row.addStretch(1)
         return row
 
@@ -216,10 +222,12 @@ class FramePanel(QFrame):
     def clear(self) -> None:
         self.model.clear()
         self.only_marked.setChecked(False)
+        self.show_group(None)
         self._sync_state()
         self.selection_changed.emit(None)
 
     def load_frames(self, frames) -> None:
+        self.show_group(None)
         self.search.clear()
         self.only_errors.setChecked(False)
         self.only_marked.setChecked(False)
@@ -295,6 +303,27 @@ class FramePanel(QFrame):
 
     def select_latest(self) -> None:
         self._follow_latest()
+
+    def set_address_filter(self, address: int | None) -> None:
+        self.show_group(None)
+        self.proxy.set_address(address)
+        self._sync_state()
+
+    def show_group(self, key: str | None) -> None:
+        self.proxy.set_group(key)
+        self.group_filter_btn.setText("分组筛选 ×")
+        self.group_filter_btn.setVisible(bool(key))
+        if key:
+            self.search.clear()
+            self.only_errors.setChecked(False)
+            self.only_marked.setChecked(False)
+            self._apply_filter()
+            if self.proxy.rowCount():
+                self.auto_scroll.setChecked(False)
+                index = self.proxy.index(self.proxy.rowCount() - 1, 0)
+                self.table.setCurrentIndex(index)
+                self.table.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)
+        self._sync_state()
 
     # ---------------------------------------------------------- 内部
     def _on_current_row(self, current: QModelIndex, _previous: QModelIndex) -> None:

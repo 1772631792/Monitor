@@ -9,6 +9,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from ..csv_io import export_csv, load_csv
+from ..analysis import group_rows_from_frames
 from ..shortcuts import DEFAULT_SHORTCUTS
 
 
@@ -42,6 +43,8 @@ class SessionMixin:
             return
         self.engine.reset()
         self.frame_panel.load_frames(frames)
+        self.period_panel.set_protocol("auto")
+        self.period_panel.refresh(group_rows_from_frames(frames))
         index = self.source_combo.findData("csv")
         if index >= 0:
             self.source_combo.setCurrentIndex(index)

@@ -47,16 +47,20 @@ PROTOCOL_SHORT = {
     "modbus_ascii": "ASCII",
     "modbus_tcp": "TCP",
     "aibus": "AIBus",
+    "compoway": "CompoWay/F",
+    "fins": "FINS/TCP",
     "text": "文本行",
     "raw": "原始字节",
 }
 
 PROTOCOL_TIPS = {
-    "auto": "自动识别 Modbus RTU / ASCII / TCP",
+    "auto": "自动识别 Modbus / CompoWay/F / FINS/TCP",
     "modbus_rtu": "Modbus RTU",
     "modbus_ascii": "Modbus ASCII",
     "modbus_tcp": "Modbus TCP",
     "aibus": "宇电 AIBus",
+    "compoway": "欧姆龙 CompoWay/F（STX/ETX/BCC）",
+    "fins": "欧姆龙 FINS/TCP（默认端口 9600）",
     "text": "文本行",
     "raw": "原始字节 / HEX",
 }
@@ -340,7 +344,7 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         sim.setSpacing(8)
         sim_hint = hint_label("5Hz / 2Hz / 1Hz + 异常")
         sim_hint.setWordWrap(False)
-        sim_hint.setToolTip("01/02 从站轮询；周期性注入异常、CRC 错和丢响应")
+        sim_hint.setToolTip("按所选协议生成 Modbus / CompoWay/F / FINS 流量；周期性注入异常、校验错和丢响应")
         sim.addWidget(sim_hint)
         sim.addStretch(1)
         self.param_stack.addWidget(sim_page)

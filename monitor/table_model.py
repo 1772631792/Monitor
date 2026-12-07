@@ -14,7 +14,7 @@ _COLUMNS = [
     ("周期", 60),
     ("方向", 52),
     ("地址", 52),
-    ("功能", 52),
+    ("功能", 68),
     ("摘要", 0),
     ("配对", 82),
     ("状态", 76),
@@ -227,6 +227,8 @@ class FrameFilterProxy(QSortFilterProxyModel):
         self._text = ""
         self._only_errors = False
         self._only_marked = False
+        self._address: int | None = None
+        self._group_key: str | None = None
         self.setDynamicSortFilter(True)
 
     def set_text(self, text: str) -> None:
@@ -252,12 +254,26 @@ class FrameFilterProxy(QSortFilterProxyModel):
         if self._only_marked or self._text:
             self.invalidateFilter()
 
+    def set_address(self, address: int | None) -> None:
+        if address != self._address:
+            self._address = address
+            self.invalidateFilter()
+
+    def set_group(self, key: str | None) -> None:
+        if key != self._group_key:
+            self._group_key = key
+            self.invalidateFilter()
+
     def filterAcceptsRow(self, source_row: int, source_parent: QModelIndex) -> bool:  # noqa: N802
         model = self.sourceModel()
         if not isinstance(model, FrameTableModel):
             return True
         frame = model.frame_at(source_row)
         if frame is None:
+            return False
+        if self._address is not None and (frame.protocol != "rtu" or frame.addr != self._address):
+            return False
+        if self._group_key is not None and frame.group_key != self._group_key:
             return False
         if self._only_errors and not frame.is_error:
             return False

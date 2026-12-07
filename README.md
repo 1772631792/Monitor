@@ -6,7 +6,7 @@
 
 通用报文监视器：**帧级时序 + 发送频率 + 请求/响应配对 + CSV 导入导出 + 模拟注入**。
 
-面向串口 / TCP 总线上的 Modbus 报文和自定义字节流。它不是又一个串口助手：
+面向串口 / TCP 总线上的 Modbus、欧姆龙 CompoWay/F 与 FINS 报文，以及自定义字节流。它不是又一个串口助手：
 抓到的数据先分成「帧」，再标出方向、周期、配对和异常，用来定位偶发超时、丢帧、
 CRC 错和频率漂移。
 
@@ -28,6 +28,14 @@ widgets / protocol / transport / mixins / ui` 分层；视觉参考 USB Tool 的
 
 ![仅标记 + HEX 视图](docs/neko-sim-hex.png)
 
+欧姆龙 CompoWay/F 模拟：两个节点读参数、1 s 写参数，BCC 错和命令错误会实际注入：
+
+![CompoWay/F 模拟](docs/neko-sim-compoway.png)
+
+FINS/TCP 模拟：节点地址握手 + DM 存储区读写，请求 / 响应按节点与命令配对：
+
+![FINS/TCP 模拟](docs/neko-sim-fins.png)
+
 ## 优势
 
 - **按帧看，不按字节刷**：先把字节流切成帧，再标方向、周期、配对和状态；偶发超时、
@@ -42,8 +50,10 @@ widgets / protocol / transport / mixins / ui` 分层；视觉参考 USB Tool 的
   重连、5 秒无数据提示；状态栏能直接看到帧率、字节速率和界面刷新耗时。
 - **串口能力到位**：5~8 数据位、1/1.5/2 停止位、五种校验、三种流控，
   波特率可在 300~3,000,000 之间自定义，串口列表带设备描述。
-- **协议覆盖够用**：Modbus RTU / ASCII / TCP、宇电 AIBus、文本行、原始字节与自动识别；
-  AIBus 响应不带地址时按校验反推仪表地址再配对。
+- **协议覆盖够用**：Modbus RTU / ASCII / TCP、宇电 AIBus、欧姆龙 CompoWay/F、FINS/TCP、
+  文本行、原始字节与自动识别；AIBus 响应不带地址时按校验反推仪表地址再配对。
+- **模拟模式跟着协议走**：选 Modbus / CompoWay/F / FINS 再开模拟，就生成对应协议的分帧、
+  周期和异常，不接硬件也能验证解析与配对。
 - **长时间看不累**：浅色 / 深色双主题，报文表 12~18 px、HEX 转储字号独立可调。
 
 ## 快速开始
@@ -53,11 +63,12 @@ pip install -r requirements.txt
 python main.py
 ```
 
-没有硬件时，把「数据源」切到 **模拟模式**，点「开始监视」即可看到：
+没有硬件时，把「数据源」切到 **模拟**，协议选 Modbus / CompoWay/F / FINS，点「开始监视」：
 
-- 01 / 02 从站轮询，200 ms（5 Hz）、500 ms（2 Hz）
-- 1 s 一次的写寄存器事务
-- 周期性注入异常响应、CRC 错、丢响应
+- Modbus RTU：01 / 02 从站轮询（5 Hz / 2 Hz）+ 1 s 写寄存器
+- CompoWay/F：节点 00 / 01 读参数（5 Hz / 2 Hz）+ 1 s 写参数
+- FINS/TCP：节点地址握手 + DM 存储区读写
+- 三种场景都会周期性注入异常响应、校验错（CRC / BCC）和丢响应
 
 ## 现场抓包
 
@@ -80,9 +91,14 @@ python main.py
   搜索框、发送框等输入位置仍按普通空格输入
 - **窄屏适配**：窗口可缩到 1000×600，顶栏自动进入紧凑模式，不再裁掉右侧按钮
 - **帧优先**：一帧一行；列 `# / 时间 / 周期 / 方向 / 地址 / 功能 / 摘要 / 配对 / 状态`
-- **分帧**：Modbus RTU、Modbus ASCII、Modbus TCP、宇电 AIBus、文本行、原始字节、自动识别
+- **分帧**：Modbus RTU、Modbus ASCII、Modbus TCP、宇电 AIBus、欧姆龙 CompoWay/F、
+  欧姆龙 FINS/TCP、文本行、原始字节、自动识别
 - **宇电 AIBus**：8 字节请求 / 10 字节响应自动切帧；解析 PV、SV、MV、状态字报警位与参数值；
   响应不带地址，按校验反推仪表地址后再做请求配对
+- **欧姆龙 CompoWay/F**：STX + 节点 + 命令文本 + ETX + BCC + CR 自动切帧，校验并显示 BCC；
+  不同设备的 4 字符 MRC/SRC 或 2 字符命令都按原始文本展示，BCC 错会单独标色
+- **欧姆龙 FINS/TCP**：解析 FINS 头（长度 / 命令 / 错误码）与 FINS 帧（ICF、网络 / 节点 / 单元、
+  SID、MRC/SRC、响应码）；按节点 + 命令码配对请求响应，内存区读写直接显示区域 / 地址 / 数量
 - **周期与频率**：同一分组相邻两帧的时间差取中位数 → 周期、Hz、抖动、是否规律
 - **配对与超时**：请求自动等待响应，显示耗时；超过 600 ms 标红「超时」
 - **找问题**：CRC 错 / 校验错、断帧、噪声、异常响应（0x83/0x86）单独标色和计数
@@ -102,7 +118,8 @@ python main.py
 
 每个分组由 `地址 + 功能码 + 请求/响应` 决定，例如 `01 03 读保持寄存器 · 请求`。
 宇电 AIBus 的请求按 `地址 + 命令(52 读 / 43 写) + 参数代号` 分组，响应按反推的
-仪表地址单独分组（显示为 `AI 01 响应`）。
+仪表地址单独分组（显示为 `AI 01 响应`）。CompoWay/F 按节点分组；FINS/TCP 按
+目标节点 + MRC/SRC + 请求/响应分组（显示为 `FINS 01 存储区读 · 请求`）。
 
 - **周期 ms**：该分组最近 40 个间隔的**中位数**（抗偶发抖动）
 - **频率 Hz**：`1000 / 周期`
@@ -137,7 +154,7 @@ Monitor/
     ├── main_window.py        # 顶部命令条、面板布局、状态栏
     ├── shortcuts.py          # 默认快捷键与动作名称
     ├── engine.py             # 数据源 → 分帧 → 解析 → 分析 → 批量刷新 UI
-    ├── protocol.py           # 分帧器 + Modbus / 宇电 AIBus 解析
+    ├── protocol.py           # 分帧器 + Modbus / AIBus / CompoWay/F / FINS 解析
     ├── analysis.py           # 周期、频率、抖动、配对、超时
     ├── model.py              # Frame 数据模型与格式化
     ├── table_model.py        # 报文表格模型 + 过滤代理
@@ -185,7 +202,11 @@ python release.py             # 创建 / 复用 v{version} Release 并上传附�
 - AIBus 响应不带仪表地址，同一串口建议只挂一台表；多表时按校验反推地址，
   若校验损坏则无法定位地址（帧仍会保留并标为校验错）
 - TCP 仅客户端；`transport.py` 里已有服务端实现，界面暂未接入
-- 自动识别对 RTU/ASCII 最可靠；Modbus TCP 首包被拆分时建议手动选协议；宇电 AIBus 需手动选择
+- 自动识别对 RTU / ASCII / FINS/TCP / CompoWay/F 首包有效；Modbus TCP 首包被拆分时
+  建议手动选协议；宇电 AIBus 需手动选择
+- CompoWay/F 响应不带命令文本，方向按“子地址 + 结束码”和常见 MRC/SRC 推断；
+  2 字符命令方言按原文展示，可能不参与请求/响应配对
+- FINS 目前支持 FINS/TCP（默认端口 9600，含节点地址握手）；FINS/UDP 与串口 FINS 未接入
 - 点表（寄存器地址 → 工程量）尚未实现
 - 暂无 CAN / USB HID 数据源
 

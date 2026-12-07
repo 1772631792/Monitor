@@ -16,6 +16,7 @@ from .model import (
     Frame,
     fmt_ms,
 )
+from .protocol import FINS_COMMAND_NAMES
 
 MAX_GROUPS = 400
 MAX_PENDING_PER_KEY = 48
@@ -29,6 +30,7 @@ class GroupStat:
     last_ts: float | None = None
     last_interval: float | None = None
     intervals: deque[float] = field(default_factory=lambda: deque(maxlen=40))
+    last_frame: Frame | None = None
 
     def add(self, ts: float) -> float | None:
         interval = None
@@ -135,6 +137,7 @@ class Analyzer:
             frame.dt_ms = max(0.0, (frame.ts - self.last_ts) * 1000.0)
         if stat is not None:
             frame.period_ms = stat.add(frame.ts)
+            stat.last_frame = frame
         else:
             frame.period_ms = None
         self.last_ts = frame.ts
@@ -142,6 +145,10 @@ class Analyzer:
         # 请求 / 响应配对：AIBus 响应不带功能码，按地址配对；Modbus 按地址+功能码
         if frame.protocol == "aibus":
             self._pair_aibus(frame, updates)
+        elif frame.protocol == "fins":
+            self._pair_fins(frame, updates)
+        elif frame.protocol == "compoway":
+            self._pair_compoway(frame, updates)
         else:
             self._pair_modbus(frame, updates)
 
@@ -201,6 +208,56 @@ class Analyzer:
             else:
                 frame.pair_text = "无请求"
 
+    def _pair_compoway(self, frame: Frame, updates: list[Frame]) -> None:
+        """CompoWay/F 响应不带命令文本，按节点先进先出配对。"""
+
+        if frame.role not in ("REQ", "RSP"):
+            return
+        if frame.addr is None:
+            frame.pair_text = "地址未知"
+            return
+        key = (frame.addr, 0)
+        if frame.role == "REQ":
+            frame.pair_text = "等待"
+            queue = self.pending.setdefault(key, [])
+            queue.append(frame)
+            if len(queue) > MAX_PENDING_PER_KEY:
+                queue.pop(0).pair_text = "未跟踪"
+        else:
+            queue = self.pending.get(key)
+            if queue:
+                request = queue.pop(0)
+                if not queue:
+                    self.pending.pop(key, None)
+                self._link(frame, request, updates)
+            else:
+                frame.pair_text = "无请求"
+
+    def _pair_fins(self, frame: Frame, updates: list[Frame]) -> None:
+        """FINS 请求/响应都有 MRC+SRC，按目标节点 + 命令码先进先出配对。"""
+
+        if frame.func is None:
+            return
+        if frame.addr is None:
+            frame.pair_text = "地址未知"
+            return
+        key = (frame.addr, frame.func)
+        if frame.role == "REQ":
+            frame.pair_text = "等待"
+            queue = self.pending.setdefault(key, [])
+            queue.append(frame)
+            if len(queue) > MAX_PENDING_PER_KEY:
+                queue.pop(0).pair_text = "未跟踪"
+        elif frame.role == "RSP":
+            queue = self.pending.get(key)
+            if queue:
+                request = queue.pop(0)
+                if not queue:
+                    self.pending.pop(key, None)
+                self._link(frame, request, updates)
+            else:
+                frame.pair_text = "无请求"
+
     @staticmethod
     def _link(frame: Frame, request: Frame, updates: list[Frame]) -> None:
         latency = max(0.0, (frame.ts - request.ts) * 1000.0)
@@ -231,6 +288,27 @@ class Analyzer:
 
     @staticmethod
     def _group_of(frame: Frame, kind: str) -> tuple[str, str]:
+        if frame.protocol == "compoway":
+            if frame.addr is None:
+                return "compoway:other", "CW 其他"
+            if frame.role == "RSP":
+                return f"compoway:{frame.addr:02X}/rsp", f"CW {frame.addr:02X} · 响应"
+            if frame.role == "REQ" and frame.func is not None:
+                return (
+                    f"compoway:{frame.addr:02X}/{frame.func:04X}/REQ",
+                    f"CW {frame.addr:02X} {frame.func:04X} · 请求",
+                )
+            return f"compoway:{frame.addr:02X}", f"CW 节点 {frame.addr:02X}"
+        if frame.protocol == "fins":
+            if frame.func is None:
+                return "fins:tcp", "FINS/TCP 节点地址"
+            addr = f"{frame.addr:02X}" if frame.addr is not None else "--"
+            name = FINS_COMMAND_NAMES.get(frame.func, f"命令 {frame.func:04X}")
+            role = ROLE_LABELS.get(frame.role, "—")
+            return (
+                f"fins:{addr}/{frame.func:04X}/{frame.role}",
+                f"FINS {addr} {name} · {role}",
+            )
         if frame.protocol == "aibus":
             addr = frame.addr
             if addr is not None and frame.role == "RSP":
@@ -304,17 +382,39 @@ class Analyzer:
         }
 
     def group_rows(self) -> list[dict]:
-        rows = []
-        for stat in sorted(self.groups.values(), key=lambda item: item.count, reverse=True):
-            values = stat.snapshot()
-            rows.append({
-                "key": stat.key,
-                "label": stat.label,
-                "count": stat.count,
-                "period_ms": values["period_ms"],
-                "hz": values["hz"],
-                "jitter_ms": values["jitter_ms"],
-                "latest_ms": stat.last_interval,
-                "regular": values["regular"],
-            })
-        return rows
+        return group_rows_from_stats(self.groups.values())
+
+
+def group_rows_from_stats(stats) -> list[dict]:
+    rows = []
+    for stat in sorted(stats, key=lambda item: item.count, reverse=True):
+        values = stat.snapshot()
+        rows.append({
+            "key": stat.key,
+            "label": stat.label,
+            "count": stat.count,
+            "period_ms": values["period_ms"],
+            "hz": values["hz"],
+            "jitter_ms": values["jitter_ms"],
+            "latest_ms": stat.last_interval,
+            "regular": values["regular"],
+            "addr": stat.last_frame.addr if stat.last_frame else None,
+            "protocol": stat.last_frame.protocol if stat.last_frame else "",
+            "last_frame": stat.last_frame,
+        })
+    return rows
+
+
+def group_rows_from_frames(frames: list[Frame]) -> list[dict]:
+    """离线 CSV 沿用相同分组和周期算法，不改动导入帧的配对状态。"""
+    groups: dict[str, GroupStat] = {}
+    for frame in frames:
+        if not frame.group_key:
+            frame.group_key, frame.group_label = Analyzer._group_of(frame, frame.protocol)
+        stat = groups.get(frame.group_key)
+        if stat is None:
+            stat = GroupStat(frame.group_key, frame.group_label)
+            groups[frame.group_key] = stat
+        stat.add(frame.ts)
+        stat.last_frame = frame
+    return group_rows_from_stats(groups.values())

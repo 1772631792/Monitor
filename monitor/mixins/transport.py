@@ -77,7 +77,7 @@ class TransportMixin:
         return {
             "serial": "串口列表每 2 秒自动刷新，插好 USB 后直接选端口；只监听不影响总线。",
             "tcp": "连接到 TCP 服务端，断线后自动重连。",
-            "sim": "模拟模式：两个从站轮询 + 周期性异常，可直接看频率。",
+            "sim": "模拟模式：按当前协议生成 Modbus / CompoWay/F / FINS 流量，可直接看频率。",
             "csv": "已导出的 CSV 用报文表上的“导入 CSV”打开；可继续编辑标记并再次导出。",
         }.get(key, "就绪")
 
@@ -151,7 +151,7 @@ class TransportMixin:
             source = TcpClientTransport(host, port)
             self.engine.set_bytes_per_sec(0.0)
         elif key == "sim":
-            source = SimSource()
+            source = SimSource(protocol=protocol)
             self.engine.set_bytes_per_sec(0.0)
         elif key == "csv":
             self.set_status("CSV 已导入表格；要抓新报文，请切换到串口或 TCP")
@@ -284,7 +284,11 @@ class TransportMixin:
         if key == "tcp":
             return f"TCP {self.host_edit.text().strip() or '127.0.0.1'}:{self.tcp_port_spin.value()}"
         if key == "sim":
-            return "模拟模式"
+            name = {
+                "compoway": "CompoWay/F",
+                "fins": "FINS/TCP",
+            }.get(self.protocol_combo.currentData(), "Modbus RTU")
+            return f"模拟模式 · {name}"
         return ""
 
     def _serial_frame_text(self) -> str:

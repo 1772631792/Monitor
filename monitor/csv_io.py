@@ -16,7 +16,7 @@ def export_csv(path: str | Path, frames: list[Frame]) -> None:
         writer.writerow([
             "序号", "时间", "间隔ms", "周期ms", "方向", "地址", "功能",
             "长度", "摘要", "配对", "状态", "HEX", "人工标记", "标记备注",
-            "时间戳", "方向代码", "角色代码", "状态代码", "字段JSON", "协议",
+            "时间戳", "方向代码", "角色代码", "状态代码", "字段JSON", "协议", "分组代码", "分组",
         ])
         for frame in frames:
             writer.writerow([
@@ -40,6 +40,8 @@ def export_csv(path: str | Path, frames: list[Frame]) -> None:
                 frame.status,
                 json.dumps(frame.fields, ensure_ascii=False),
                 frame.protocol,
+                frame.group_key,
+                frame.group_label,
             ])
 
 
@@ -82,6 +84,8 @@ def load_csv(path: str | Path) -> list[Frame]:
                     dt_ms=_parse_ms_cell(row.get("间隔ms")),
                     period_ms=_parse_ms_cell(row.get("周期ms")),
                     fields=fields, protocol=row.get("协议", ""),
+                    group_key=row.get("分组代码", "") or "",
+                    group_label=row.get("分组", "") or "",
                     marked=(row.get("人工标记", "") or "").strip() in ("是", "1", "true", "True"),
                     mark_note=row.get("标记备注", "") or "",
                     time_cache=row.get("时间", "") or "",
