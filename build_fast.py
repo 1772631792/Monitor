@@ -1,9 +1,9 @@
 """打包为分开的 Windows 程序目录：python build_fast.py
 
 产物：
-  dist/Monitor/Monitor.exe                     启动快，不解压临时目录
-  dist/Monitor/Create_Desktop_Shortcut.cmd     双击后在桌面建立快捷方式
-  dist/Monitor_v{version}_win64_onedir.zip     发布包
+  dist/NekoScope/NekoScope.exe                     启动快，不解压临时目录
+  dist/NekoScope/Create_Desktop_Shortcut.cmd     双击后在桌面建立快捷方式
+  dist/NekoScope_v{version}_win64_onedir.zip     发布包
 
 依赖：pip install pyinstaller
 """
@@ -20,7 +20,7 @@ from pathlib import Path
 from monitor import __version__ as VERSION
 
 ROOT = Path(__file__).resolve().parent
-APP_NAME = "Monitor"
+APP_NAME = "NekoScope"
 APP_TITLE = "NekoScope"
 ENTRY = ROOT / "main.py"
 ASSETS = ROOT / "monitor" / "assets"
@@ -28,7 +28,7 @@ DIST = ROOT / "dist"
 APP_DIR = DIST / APP_NAME
 WORK = ROOT / "build_fast"
 VERSION_FILE = WORK / "version_info.txt"
-ICON_FILE = WORK / "Monitor.ico"
+ICON_FILE = WORK / "NekoScope.ico"
 SHORTCUT_NAME = "Create_Desktop_Shortcut.cmd"
 RELEASE_ZIP = DIST / f"{APP_NAME}_v{VERSION}_win64_onedir.zip"
 
@@ -53,20 +53,20 @@ EXCLUDES = [
 
 SHORTCUT_SCRIPT = """@echo off
 setlocal
-set "MONITOR_DIR=%~dp0"
-if not exist "%MONITOR_DIR%Monitor.exe" (
-    echo Monitor.exe was not found beside this script.
+set "NEKOSCOPE_DIR=%~dp0"
+if not exist "%NEKOSCOPE_DIR%NekoScope.exe" (
+    echo NekoScope.exe was not found beside this script.
     pause
     exit /b 1
 )
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
- "$app = Join-Path $env:MONITOR_DIR 'Monitor.exe';" ^
+ "$app = Join-Path $env:NEKOSCOPE_DIR 'NekoScope.exe';" ^
  "$desktop = [Environment]::GetFolderPath('Desktop');" ^
  "$link = Join-Path $desktop 'NekoScope.lnk';" ^
  "$shell = New-Object -ComObject WScript.Shell;" ^
  "$shortcut = $shell.CreateShortcut($link);" ^
  "$shortcut.TargetPath = $app;" ^
- "$shortcut.WorkingDirectory = $env:MONITOR_DIR.TrimEnd('\\');" ^
+ "$shortcut.WorkingDirectory = $env:NEKOSCOPE_DIR.TrimEnd('\\');" ^
  "$shortcut.IconLocation = $app + ',0';" ^
  "$shortcut.Description = 'NekoScope serial / TCP frame monitor';" ^
  "$shortcut.Save()"
@@ -206,7 +206,7 @@ def main() -> None:
     print(f"快捷方式脚本：{shortcut}")
     print(f"发布包：{release_zip}")
     print(f"SHA256：{digest}")
-    print("把整个 Monitor 文件夹拷到目标电脑；双击 cmd 脚本即可创建桌面快捷方式。")
+    print("把整个 NekoScope 文件夹拷到目标电脑；双击 cmd 脚本即可创建桌面快捷方式。")
     print("目录版启动快，适合日常使用；单文件分发用 build.py。")
 
 

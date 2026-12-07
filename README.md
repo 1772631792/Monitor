@@ -169,7 +169,7 @@ python main.py
 ## 目录结构
 
 ```text
-Monitor/
+NekoScope/
 ├── main.py                   # 启动入口
 ├── build.py                  # PyInstaller 单文件打包
 ├── build_fast.py             # PyInstaller 目录版打包（启动快 + 快捷方式 + zip）
@@ -200,13 +200,13 @@ Monitor/
 ```bash
 pip install pyinstaller
 
-python build.py        # 单文件：dist/Monitor.exe
-python build_fast.py   # 目录版：dist/Monitor/Monitor.exe（启动更快）
+python build.py        # 单文件：dist/NekoScope.exe
+python build_fast.py   # 目录版：dist/NekoScope/NekoScope.exe（启动更快）
 ```
 
 - `build.py` 生成单个 exe，便于分发；启动时会解压到临时目录，速度稍慢。
 - `build_fast.py` 生成目录版，并附带 `Create_Desktop_Shortcut.cmd` 与
-  `dist/Monitor_v{version}_win64_onedir.zip`，适合日常使用。
+  `dist/NekoScope_v{version}_win64_onedir.zip`，适合日常使用。
 - `monitor/assets` 会一起打包，QSS 里的箭头和勾选图标在冻结模式下也能正常加载。
 
 ## 发布
@@ -216,7 +216,7 @@ python release.py --dry-run   # 检查令牌、产物、代理与仓库连通性
 python release.py             # 创建 / 复用 v{version} Release 并上传附件
 ```
 
-- 直连 GitHub API 上传 `dist/Monitor.exe`、目录版 zip 和 `SHA256SUMS.txt`，不依赖 gh CLI。
+- 直连 GitHub API 上传 `dist/NekoScope.exe`、目录版 zip 和 `SHA256SUMS.txt`，不依赖 gh CLI。
 - 代理默认读取 `HTTPS_PROXY`，取不到时用 `127.0.0.1:7897`；可用 `--proxy` / `--no-proxy` 覆盖。
 - 令牌优先读 `GH_TOKEN` / `GITHUB_TOKEN`，没有则读取系统已保存的 git 凭据（只读凭据，不做 push）。
 

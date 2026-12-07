@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSettings, QTimer, Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QIntValidator, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from .engine import MonitorEngine
+from .settings import app_settings
 from .icons import app_icon, icon
 from .mixins.frames import FramesMixin
 from .mixins.session import SessionMixin
@@ -114,7 +115,7 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         self._table_font_size = 14
 
         # 先套用样式再建控件：避免 Fusion 首次布局下拉框时的长时间初始化。
-        self.settings = QSettings("Monitor", "PacketMonitor")
+        self.settings = app_settings()
         initial_dark = self.settings.value("theme", "light", type=str) == "dark"
         Theme.set_dark(initial_dark)
         app = QApplication.instance()

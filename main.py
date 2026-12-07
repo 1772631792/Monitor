@@ -47,7 +47,7 @@ def main() -> None:
     _ = app.setStyle("Fusion")
     app.setApplicationName("NekoScope")
     app.setApplicationDisplayName("NekoScope")
-    app.setOrganizationName("Monitor")
+    app.setOrganizationName("NekoScope")
     app.setFont(Theme.font(13))
     app.setWindowIcon(app_icon())
 

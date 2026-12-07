@@ -1,6 +1,6 @@
 """打包为单文件 Windows 程序：python build.py
 
-产物：dist/Monitor.exe（双击即用，目标机器不需要 Python 环境）
+产物：dist/NekoScope.exe（双击即用，目标机器不需要 Python 环境）
 依赖：pip install pyinstaller
 """
 
@@ -15,13 +15,13 @@ from pathlib import Path
 from monitor import __version__ as VERSION
 
 ROOT = Path(__file__).resolve().parent
-APP_NAME = "Monitor"
+APP_NAME = "NekoScope"
 ENTRY = ROOT / "main.py"
 ASSETS = ROOT / "monitor" / "assets"
 DIST = ROOT / "dist"
 WORK = ROOT / "build"
 VERSION_FILE = WORK / "version_info.txt"
-ICON_FILE = WORK / "Monitor.ico"
+ICON_FILE = WORK / "NekoScope.ico"
 
 # 运行期动态导入 / 按名称加载的模块，PyInstaller 静态分析看不到
 HIDDEN_IMPORTS = [

@@ -122,8 +122,8 @@ def sha256_of(path: Path) -> str:
 
 
 def collect_assets(version: str) -> list[Path]:
-    exe = DIST / "Monitor.exe"
-    bundle = DIST / f"Monitor_v{version}_win64_onedir.zip"
+    exe = DIST / "NekoScope.exe"
+    bundle = DIST / f"NekoScope_v{version}_win64_onedir.zip"
     missing = [str(path) for path in (exe, bundle) if not path.exists()]
     if missing:
         raise ReleaseError(
@@ -156,8 +156,8 @@ def release_body(version: str, assets: list[Path]) -> str:
 | --- | --- |
 {rows}
 
-- `Monitor.exe`：单文件，双击即用（启动时解压到临时目录，稍慢）
-- `Monitor_v{version}_win64_onedir.zip`：目录版，解压后运行 `Monitor\\Monitor.exe`，启动更快
+- `NekoScope.exe`：单文件，双击即用（启动时解压到临时目录，稍慢）
+- `NekoScope_v{version}_win64_onedir.zip`：目录版，解压后运行 `NekoScope\\NekoScope.exe`，启动更快
 - `SHA256SUMS.txt`：上面两个文件的校验值
 """
 

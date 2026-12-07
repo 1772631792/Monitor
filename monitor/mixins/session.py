@@ -10,12 +10,13 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from ..csv_io import export_csv, load_csv
 from ..analysis import group_rows_from_frames
+from ..settings import app_settings
 from ..shortcuts import DEFAULT_SHORTCUTS
 
 
 class SessionMixin:
     def _init_session(self) -> None:
-        self.settings = QSettings("Monitor", "PacketMonitor")
+        self.settings = app_settings()
 
         self.frame_panel.import_requested.connect(self._import_csv)
         self.engine.error.connect(self._on_engine_error)
