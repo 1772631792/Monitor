@@ -72,7 +72,6 @@ SOURCE_TIPS = {
     "serial": "串口",
     "tcp": "TCP 客户端",
     "sim": "模拟模式",
-    "csv": "导入 CSV 后离线查看和编辑标记",
 }
 
 SPACE = QKeySequence(Qt.Key.Key_Space)
@@ -218,7 +217,6 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         self.source_combo.addItem("串口", "serial")
         self.source_combo.addItem("TCP", "tcp")
         self.source_combo.addItem("模拟", "sim")
-        self.source_combo.addItem("CSV 离线", "csv")
         for index in range(self.source_combo.count()):
             key = self.source_combo.itemData(index)
             self.source_combo.setItemData(
@@ -351,16 +349,6 @@ class MainWindow(QMainWindow, FramesMixin, SessionMixin, TransportMixin):
         sim.addWidget(sim_hint)
         sim.addStretch(1)
         self.param_stack.addWidget(sim_page)
-
-        csv_page = QWidget()
-        csv_page.setObjectName("paramPage")
-        csv_row = QHBoxLayout(csv_page)
-        csv_row.setContentsMargins(0, 0, 0, 0)
-        self.csv_label = hint_label("用下方“导入 CSV”打开已导出的帧")
-        self.csv_label.setWordWrap(False)
-        csv_row.addWidget(self.csv_label)
-        csv_row.addStretch(1)
-        self.param_stack.addWidget(csv_page)
 
     def _build_status(self) -> QHBoxLayout:
         row = QHBoxLayout()

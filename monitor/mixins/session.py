@@ -54,11 +54,6 @@ class SessionMixin:
         self.frame_panel.load_frames(frames)
         self.period_panel.set_protocol("auto")
         self.period_panel.refresh(group_rows_from_frames(frames))
-        index = self.source_combo.findData("csv")
-        if index >= 0:
-            self.source_combo.setCurrentIndex(index)
-        self.csv_label.setText(Path(path).name)
-        self.csv_label.setToolTip(path)
         self.status_pill.set_online(False, "CSV 离线")
         self.set_status(
             f"已导入 {len(frames)} 帧 · 人工标记 {self.frame_panel.model.marked_count} · {Path(path).name}"
@@ -92,9 +87,7 @@ class SessionMixin:
                 source = self.source_combo.findData(source_key)
             else:
                 old_index = settings.value("source", 0, type=int)
-                source = self.source_combo.findData("csv") if old_index == 4 else old_index
-                if old_index == 3:
-                    source = 0  # 旧版第 4 项是已移除的轨迹重放
+                source = 0 if old_index in (3, 4) else old_index  # 旧版第 4、5 项分别是已移除的轨迹重放和 CSV 离线
             self.source_combo.setCurrentIndex(max(0, min(source, self.source_combo.count() - 1)))
             port = settings.value("port", "", type=str)
             self._preferred_port = port

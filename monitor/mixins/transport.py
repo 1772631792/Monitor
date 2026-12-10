@@ -66,8 +66,8 @@ class TransportMixin:
         self._update_send_state()
         if not self._running:
             self.connect_btn.setText("开始监视")
-            self.connect_btn.setEnabled(key != "csv")
-            self.status_pill.set_online(False, "CSV 离线" if key == "csv" else "未连接")
+            self.connect_btn.setEnabled(True)
+            self.status_pill.set_online(False, "未连接")
             self.set_status(self._source_hint(index))
         if key == "serial" and not self._restoring_settings:
             self.refresh_ports()
@@ -78,7 +78,6 @@ class TransportMixin:
             "serial": "串口列表每 2 秒自动刷新，插好 USB 后直接选端口；只监听不影响总线。",
             "tcp": "连接到 TCP 服务端，断线后自动重连。",
             "sim": "模拟模式：按当前协议生成 Modbus / CompoWay/F / FINS / CAN 流量，可直接看频率。",
-            "csv": "已导出的 CSV 用报文表上的“导入 CSV”打开；可继续编辑标记并再次导出。",
         }.get(key, "就绪")
 
     def _set_running(self, running: bool) -> None:
@@ -91,7 +90,6 @@ class TransportMixin:
         self.connect_btn.style().polish(self.connect_btn)
         for widget in self._param_widgets:
             widget.setEnabled(not running)
-        self.connect_btn.setEnabled(self.source_combo.currentData() != "csv")
         self.frame_panel.import_btn.setEnabled(not running)
         self._update_send_state()
         if not running:
@@ -153,9 +151,6 @@ class TransportMixin:
         elif key == "sim":
             source = SimSource(protocol=protocol)
             self.engine.set_bytes_per_sec(0.0)
-        elif key == "csv":
-            self.set_status("CSV 已导入表格；要抓新报文，请切换到串口或 TCP")
-            return
         if source is None:
             return
 

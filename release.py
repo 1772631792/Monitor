@@ -144,6 +144,7 @@ def release_body(version: str, assets: list[Path]) -> str:
     return f"""**NekoScope v{version}** — 猫耳报文监视器：帧级时序、发送频率、请求 / 响应配对与异常定位。
 
 ### 本次更新
+- 交互：移除与「导入 CSV」重复的「CSV 离线」数据源入口，导入后继续离线查看与编辑标记
 - CAN / SLCAN：`t/T/r/R/d/D` 行分帧，标准 / 扩展帧、远程帧与 CAN FD，按 CAN ID 统计周期
 - 模拟模式按协议生成 Modbus / CompoWay/F / FINS / CAN 流量，含异常响应、校验错与断帧
 - CompoWay/F 请求响应识别与 BCC / 结束码；FINS/TCP 节点握手、DM 读写与请求配对
